@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { sessionContext, sessionTestRuns } from "./claude-code-transcripts";
-import type { Harness, RunJsonRequest, RunJsonResult, Usage } from "./index";
+import { relative } from "node:path";
+import type { ChatRunRequest, ChatRunResult, Harness, RunJsonRequest, RunJsonResult, Usage } from "./index";
 
 const TIMEOUT_MS = 5 * 60_000;
 
@@ -105,6 +106,118 @@ async function runOnce<T>(req: RunJsonRequest<T>, model: string, jsonSchema: str
   return { data: checked.data, model: used[0] ?? model, usage: usageOf(parsed) };
 }
 
+/** Tools a chat answer may use. All read-only; nothing that runs commands or writes. */
+const CHAT_TOOLS = "Read,Grep,Glob";
+/** Tool round trips per answer, so a wandering answer can't run up the user's usage. */
+const CHAT_MAX_TURNS = "16";
+
+/** What a tool call is about, for the progress line: a repo-relative path, or the search. */
+function stepTarget(cwd: string | null, input: Record<string, unknown>): string {
+  const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
+  const path = str("file_path") || str("path");
+  const rel = path && cwd && path.startsWith("/") ? relative(cwd, path) || "." : path;
+  if (str("pattern")) return rel ? `${str("pattern")} in ${rel}` : str("pattern");
+  return rel;
+}
+
+/**
+ * `claude -p` with read-only tools in `cwd`, streaming. Each stdout line is one event: partial
+ * text deltas (stream_event), whole assistant messages (tool calls), tool results (user), and
+ * the final result. Text resets at each new message: only the last one is the answer.
+ */
+async function runChat(req: ChatRunRequest): Promise<ChatRunResult> {
+  const argv = [
+    "claude", "-p",
+    "--model", req.model,
+    "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--tools", req.cwd ? CHAT_TOOLS : "",
+    "--max-turns", CHAT_MAX_TURNS,
+    "--system-prompt", req.system,
+    ...ISOLATION,
+  ];
+  let proc: Bun.Subprocess<Blob, "pipe", "pipe">;
+  try {
+    proc = Bun.spawn(argv, { cwd: req.cwd ?? undefined, stdin: new Blob([req.prompt]), stdout: "pipe", stderr: "pipe", timeout: TIMEOUT_MS });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") throw new Error("`claude` not found on PATH. Install Claude Code: https://claude.com/claude-code");
+    throw err;
+  }
+  const kill = () => proc.kill();
+  req.signal.addEventListener("abort", kill);
+  const started = Date.now();
+  const stderr = new Response(proc.stderr).text();
+
+  let text = "";
+  let final: z.infer<typeof CliResult> | null = null;
+  const tools = new Map<string, { tool: string; target: string }>();
+  const handle = (ev: Record<string, any>) => {
+    if (ev.type === "stream_event") {
+      const e = ev.event ?? {};
+      if (e.type === "message_start") {
+        text = "";
+        req.onText(text);
+      } else if (e.type === "content_block_delta" && e.delta?.type === "text_delta" && typeof e.delta.text === "string") {
+        text += e.delta.text;
+        req.onText(text);
+      }
+    } else if (ev.type === "assistant") {
+      for (const b of ev.message?.content ?? []) {
+        if (b?.type !== "tool_use" || tools.has(b.id)) continue;
+        const step = { tool: String(b.name), target: stepTarget(req.cwd, b.input ?? {}) };
+        tools.set(b.id, step);
+        req.onStep({ id: b.id, ...step, done: false });
+      }
+    } else if (ev.type === "user") {
+      for (const b of ev.message?.content ?? []) {
+        const step = b?.type === "tool_result" ? tools.get(b.tool_use_id) : undefined;
+        if (step) req.onStep({ id: b.tool_use_id, ...step, done: true });
+      }
+    } else if (ev.type === "result") {
+      final = CliResult.safeParse(ev).data ?? null;
+    }
+  };
+
+  let buf = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of proc.stdout) {
+    buf += decoder.decode(chunk, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        handle(JSON.parse(line));
+      } catch {
+        // not an event line
+      }
+    }
+  }
+  const code = await proc.exited;
+  req.signal.removeEventListener("abort", kill);
+  if (req.signal.aborted) throw new Error("Stopped.");
+  const done = final as z.infer<typeof CliResult> | null;
+  if (!done) {
+    // Killed: by our timeout, or from outside. Claude Code traps SIGTERM and exits 143 itself, so
+    // the exit code says it as often as signalCode does.
+    if (proc.signalCode || code === 143 || code === 137 || code === 130) {
+      const timedOut = Date.now() - started >= TIMEOUT_MS - 1000;
+      const why = timedOut ? `Took longer than ${TIMEOUT_MS / 60_000} minutes, so it was stopped.` : "Claude Code was stopped before it finished.";
+      if (text.trim()) return { answer: `${text.trim()}\n\n(${why} The answer may be incomplete.)`, model: req.model };
+      throw new Error(`${why} Ask again, or narrow the question.`);
+    }
+    const detail = (await stderr).trim().split("\n").find((l) => l.trim())?.trim().slice(0, 200);
+    throw new Error(`Claude Code quit without answering (exit ${code})${detail ? `: ${detail}` : "."}`);
+  }
+  if (done.is_error || done.subtype !== "success") {
+    // Out of turns still leaves a useful partial answer more often than not.
+    if (done.subtype === "error_max_turns" && text.trim()) return { answer: `${text.trim()}\n\n(Stopped after ${CHAT_MAX_TURNS} tool calls.)`, model: req.model, usage: usageOf(done) };
+    throw new Error(`claude -p failed (${done.subtype}): ${(done.result ?? (await stderr)).trim().slice(0, 500)}`);
+  }
+  const used = Object.keys(done.modelUsage ?? {});
+  return { answer: (done.result ?? text).trim(), model: used[0] ?? req.model, usage: usageOf(done) };
+}
+
 /** Errors that a retry can't fix. */
 class FatalHarnessError extends Error {}
 
@@ -113,6 +226,7 @@ export const claudeCode: Harness = {
   defaultModel: "haiku",
   sessionContext,
   testRuns: sessionTestRuns,
+  runChat,
 
   async runJson<T>(req: RunJsonRequest<T>): Promise<RunJsonResult<T>> {
     const model = req.model ?? this.defaultModel;

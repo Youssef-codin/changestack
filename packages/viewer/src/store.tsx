@@ -1,4 +1,5 @@
-import type { Draft, ReviewPayload, SubmitResult } from "@changestack/schema";
+import type { ChatScope, ChatSet, Draft, ReviewPayload, SubmitResult } from "@changestack/schema";
+import { createStore as createDeepStore, reconcile } from "solid-js/store";
 import { batch, createContext, createEffect, createMemo, createResource, createSelector, createSignal, onCleanup, useContext } from "solid-js";
 import type { Region } from "./folds";
 import { syntaxFor } from "./syntaxFolds";
@@ -34,6 +35,21 @@ export type GroupBy = "tier" | "feature";
 
 /** Where to scroll once the Review screen is showing. */
 export type Jump = { file: string; side?: Side; line?: number | null };
+
+/** The chat as the server serves it: the PR's threads (last one open), the default model and the choices. */
+export type ChatState = ChatSet & { model: string; models: string[] };
+type ChatEvent = { type: "state"; state: ChatState } | { type: "text"; turn: string; answer: string };
+const MODEL_KEY = "changestack.chatModel";
+
+async function chatCall(method: "GET" | "POST", path: string, body?: unknown): Promise<ChatState> {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${method} ${path} → ${res.status}`);
+  return res.json();
+}
 
 /** How many lines of a file render before "Show more". */
 export const LINE_CAP = 400;
@@ -370,6 +386,110 @@ export function createStore() {
   const isLit = createSelector(lit);
   const litKey = (file: string, side: Side, line: number) => anchorKey(file, side, line);
 
+  // ---------- ask: a chat about the PR, answered by the CLI ----------
+  // Kept in a store and updated in place, so a streaming answer re-renders only its own text.
+  const [chatStore, setChatStore] = createDeepStore<{ value: ChatState | null }>({ value: null });
+  const setChat = (next: ChatState) => setChatStore("value", reconcile(next, { key: "id" }));
+  const chat = () => chatStore.value ?? undefined;
+  {
+    const es = new EventSource("/api/chat/events");
+    es.onmessage = (m) => {
+      const ev = JSON.parse(m.data) as ChatEvent;
+      if (ev.type === "state") return setChat(ev.state);
+      const threads = chatStore.value?.threads;
+      const ti = threads ? threads.length - 1 : -1;
+      const ui = ti >= 0 ? threads![ti]!.turns.findIndex((t) => t.id === ev.turn) : -1;
+      if (ui >= 0) setChatStore("value", "threads", ti, "turns", ui, "answer", ev.answer);
+    };
+    onCleanup(() => es.close());
+  }
+  const chatThread = () => chat()?.threads.at(-1);
+  const answering = () => chatThread()?.turns.at(-1)?.state === "answering";
+  /** The model to ask with: the reader's last pick, else the server's default. */
+  const [pickedModel, setPickedModel] = createSignal<string | null>(
+    (() => {
+      try {
+        return localStorage.getItem(MODEL_KEY);
+      } catch {
+        return null;
+      }
+    })(),
+  );
+  const chatModel = () => {
+    const c = chat();
+    const p = pickedModel();
+    return p && (!c || c.models.includes(p)) ? p : (c?.model ?? p ?? "sonnet");
+  };
+  const setChatModel = (m: string) => {
+    setPickedModel(m);
+    try {
+      localStorage.setItem(MODEL_KEY, m);
+    } catch {}
+  };
+  const [chatOpen, setChatOpenRaw] = createSignal(false);
+  /** Whether the context margin was open before the chat took its place. */
+  let notesBeforeChat = false;
+  const setChatOpen = (v: boolean) => {
+    if (v === chatOpen()) return;
+    batch(() => {
+      // The chat replaces the context margin while it's open; closing it brings the margin back.
+      if (v) {
+        notesBeforeChat = notesOpen();
+        setNotesOpenRaw(false);
+      } else if (notesBeforeChat && !composer()) setNotesOpenRaw(true);
+      setChatOpenRaw(v);
+    });
+  };
+  const [chatScope, setChatScope] = createSignal<ChatScope>({ kind: "pr" });
+  const [chatText, setChatText] = createSignal("");
+  /** Bumped to ask the chat box to take focus. */
+  const [chatFocus, setChatFocus] = createSignal(0);
+  /** The diff lines a text selection spans, banded like asked lines while you drag. */
+  const [selLines, setSelLines] = createSignal<{ file: string; side: "old" | "new"; start: number; end: number } | null>(null, {
+    equals: (a, b) => a === b || (!!a && !!b && a.file === b.file && a.side === b.side && a.start === b.start && a.end === b.end),
+  });
+  /** The lines the open chat is asking about, highlighted in the diff. */
+  const askedLines = createMemo(() => {
+    const sc = chatScope();
+    return chatOpen() && sc.kind === "lines" ? sc : null;
+  });
+  /** Drop the asked-about lines (and any drag selection), keeping the chat on their file. */
+  const clearLines = () => {
+    const sc = chatScope();
+    batch(() => {
+      if (sc.kind === "lines") setChatScope({ kind: "file", file: sc.file });
+      window.getSelection()?.removeAllRanges();
+      setSelLines(null);
+    });
+  };
+  /** Open the chat about `scope`, ready to type. */
+  const askAbout = (scope: ChatScope) => {
+    batch(() => {
+      setChatScope(scope);
+      setChatOpen(true);
+      setChatFocus(chatFocus() + 1);
+    });
+  };
+  const ask = async (question: string, scope = chatScope()) => {
+    const q = question.trim();
+    if (!q || answering()) return false;
+    try {
+      setChat(await chatCall("POST", "/api/chat", { question: q, scope, model: chatModel() }));
+      setChatText("");
+      return true;
+    } catch (e) {
+      setError(`Couldn't ask: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  };
+  const chatAction = async (path: "/api/chat/new" | "/api/chat/stop") => {
+    try {
+      setChat(await chatCall("POST", path, {}));
+    } catch (e) {
+      setError(`${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   // ---------- submit ----------
   const [drawer, setDrawer] = createSignal(false);
   const [reviewBody, setReviewBody] = createSignal("");
@@ -474,11 +594,32 @@ export function createStore() {
     setCurrent,
     isCurrent,
     setHoverLine,
+    hoverLine,
     isHoverLine,
     lit,
     setLit,
     isLit,
     litKey,
+    chat,
+    chatThread,
+    answering,
+    chatModel,
+    setChatModel,
+    chatOpen,
+    setChatOpen,
+    chatScope,
+    setChatScope,
+    clearLines,
+    askedLines,
+    selLines,
+    setSelLines,
+    chatText,
+    setChatText,
+    chatFocus,
+    askAbout,
+    ask,
+    newThread: () => chatAction("/api/chat/new"),
+    stopAnswer: () => chatAction("/api/chat/stop"),
     drawer,
     setDrawer,
     reviewBody,

@@ -5,6 +5,27 @@ export interface DiffLine {
   oldNo: number | null;
   newNo: number | null;
   text: string;
+  /** Hunk headers only: unchanged lines of the new file skipped before this hunk (not in the diff). */
+  hidden?: number;
+  /** Hunk headers only: the enclosing declaration git names after the `@@`, shortened (`run()`). */
+  context?: string;
+}
+
+/**
+ * The declaration git names after a hunk's `@@`, as just its name: `func (app *application) run(…`
+ * → `run()`, `export class Store {` → `Store`. Undefined when it isn't one: outside code, git
+ * names whatever line came before (`tmp/`, a sentence of a changelog), which only adds noise.
+ */
+function shortContext(raw: string): string | undefined {
+  const t = raw.trim();
+  if (/^(import|from|use|using|#include)\b/.test(t)) return undefined;
+  const decl = t.match(/\b(?:class|struct|interface|type|enum|impl|trait|namespace|object)\s+([A-Za-z_$][\w$]*)/);
+  if (decl) return decl[1];
+  // The first name before a `(` that isn't a keyword: Go's `func (recv) name(` has two.
+  for (const m of t.matchAll(/([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/g)) {
+    if (!/^(func|function|def|fn|if|for|while|switch|catch|return|async|import|require|await|new)$/.test(m[1]!)) return `${m[1]}()`;
+  }
+  return t.match(/^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*[:=]/)?.[1];
 }
 
 export interface ParsedFile {
@@ -39,10 +60,13 @@ export function parseDiff(diff: string): ParsedFile[] {
     for (const raw of chunk.split("\n")) {
       const hunk = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
       if (hunk) {
+        const start = Number(hunk[2]);
+        // Lines before the first hunk, or between this one and the last, that the diff leaves out.
+        const hidden = Math.max(0, start - (inHunk ? newNo : 1));
         oldNo = Number(hunk[1]);
-        newNo = Number(hunk[2]);
+        newNo = start;
         inHunk = true;
-        lines.push({ kind: "hunk", oldNo: null, newNo: null, text: raw });
+        lines.push({ kind: "hunk", oldNo: null, newNo: null, text: raw, hidden, context: shortContext(hunk[3] ?? "") });
         continue;
       }
       if (!inHunk || raw.startsWith("\\")) continue;

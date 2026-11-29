@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { Chat } from "./chat";
 import { classify, diffHash, loadCached } from "./classify";
 import { gatherFacts } from "./facts";
 import { coderabbitComments } from "./coderabbit";
@@ -19,8 +20,9 @@ const USAGE = `changestack — review AI-written changes in the order that matte
       --refresh      ignore the cached classification and run the model again
       --diff         print the PR's raw diff to stdout and exit
 
-Environment: CHANGESTACK_MODEL pins the model; CHANGESTACK_TRANSCRIPT_CHARS caps how much
-session transcript goes into the prompt (default 24000, 0 = off).`;
+Environment: CHANGESTACK_MODEL pins the classifier's model; CHANGESTACK_CHAT_MODEL the model
+that answers questions in the viewer's Ask panel (default sonnet); CHANGESTACK_TRANSCRIPT_CHARS
+caps how much session transcript goes into the prompt (default 24000, 0 = off).`;
 
 function flagValue(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -66,6 +68,7 @@ async function openPr(args: string[]): Promise<void> {
   const cached = args.includes("--refresh") ? null : loadCached(root, pr.number, hash);
   const harness = getHarness();
   const state: ReviewState = {
+    chat: new Chat({ root, pr, diff, files: files.map((f) => f.file), annotation: () => state.annotation }),
     root,
     pr,
     diff,

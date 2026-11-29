@@ -97,6 +97,14 @@
   .selectable {
     cursor: text;
   }
+  /* Pink, not the browser's blue; see-through so syntax colors still read. */
+  ::selection {
+    background: color-mix(in srgb, var(--color-pk) 32%, transparent);
+  }
+  /* A selection across diff lines shows as whole-line bands instead (Review's line-select). */
+  .line-select [id^="L:"] ::selection {
+    background: transparent;
+  }
   button {
     cursor: pointer;
   }

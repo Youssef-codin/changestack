@@ -231,3 +231,52 @@ export const DraftSet = z.object({
   drafts: z.array(Draft),
 });
 export type DraftSet = z.infer<typeof DraftSet>;
+
+// ---------------------------------------------------------------- chat
+
+/** What a question is about: the whole PR, one file, or a run of lines in one file. */
+export const ChatScope = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("pr") }),
+  z.object({ kind: z.literal("file"), file: z.string().min(1).max(1000) }),
+  z.object({
+    kind: z.literal("lines"),
+    file: z.string().min(1).max(1000),
+    side: z.enum(["old", "new"]),
+    start: z.number().int().positive(),
+    end: z.number().int().positive(),
+    /** The lines as the reviewer saw them, so the model needn't look them up. */
+    text: z.string().max(20_000),
+  }),
+]);
+export type ChatScope = z.infer<typeof ChatScope>;
+
+/** A file the model read or searched while answering, shown as progress. */
+export const ChatStep = z.object({ tool: z.string(), target: z.string(), done: z.boolean() });
+export type ChatStep = z.infer<typeof ChatStep>;
+
+export const ChatTurn = z.object({
+  id: z.string(),
+  question: z.string(),
+  scope: ChatScope,
+  askedAt: z.string(),
+  /** Markdown; grows while the answer streams. */
+  answer: z.string(),
+  steps: z.array(ChatStep),
+  state: z.enum(["answering", "done", "error"]),
+  error: z.string().nullable(),
+  model: z.string().nullable(),
+});
+export type ChatTurn = z.infer<typeof ChatTurn>;
+
+export const ChatThread = z.object({
+  id: z.string(),
+  startedAt: z.string(),
+  /** The PR head the answers read; a thread from an older head is kept but marked as such. */
+  head: z.string(),
+  turns: z.array(ChatTurn),
+});
+export type ChatThread = z.infer<typeof ChatThread>;
+
+/** Kept per PR in `.git/changestack/chats/`; the last thread is the open one. */
+export const ChatSet = z.object({ version: z.literal(1), pr: z.number().int(), threads: z.array(ChatThread) });
+export type ChatSet = z.infer<typeof ChatSet>;

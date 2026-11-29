@@ -52,6 +52,25 @@ export interface TestRunsRequest {
   files?: string[];
 }
 
+export interface ChatRunRequest {
+  system: string;
+  prompt: string;
+  model: string;
+  /** Directory the model may read (and only read): the repo at the PR head. Null runs with no tools. */
+  cwd: string | null;
+  /** The answer so far: the text of the model's current message (earlier ones were preamble to tool calls). */
+  onText: (text: string) => void;
+  /** A read-only tool call started (`done` false) or finished. `id` pairs the two. */
+  onStep: (step: { id: string; tool: string; target: string; done: boolean }) => void;
+  signal: AbortSignal;
+}
+
+export interface ChatRunResult {
+  answer: string;
+  model: string;
+  usage?: Usage;
+}
+
 /** A coding-agent CLI that changestack drives headlessly. */
 export interface Harness {
   name: string;
@@ -59,6 +78,8 @@ export interface Harness {
   defaultModel: string;
   /** Run one prompt with no tools and return output validated against `schema`. Retries once on failure. */
   runJson<T>(req: RunJsonRequest<T>): Promise<RunJsonResult<T>>;
+  /** Answer one chat question, streaming progress, with read-only access to `cwd`. */
+  runChat?(req: ChatRunRequest): Promise<ChatRunResult>;
   /** What the agent's own sessions say about this PR, or null when none are found. */
   sessionContext?(req: SessionContextRequest): SessionContext | null;
   /** Test and check commands the agent ran in this PR's sessions, oldest first. */

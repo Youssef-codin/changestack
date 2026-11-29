@@ -1,5 +1,6 @@
 import type { Draft } from "@changestack/schema";
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { AskButton, CHAT_W, ChatPanel, linesToAsk, selectedLines } from "./Chat";
 import { type DiffLine } from "./diff";
 import { type DisplayRow, displayRows, outermost } from "./folds";
 import { anchorOf } from "./drafts";
@@ -229,6 +230,8 @@ export function Review() {
     if (e.key === "Escape") {
       if (s.drawer()) s.setDrawer(false);
       else if (s.composer()) s.setComposer(null);
+      else if (s.selLines() || s.askedLines()) s.clearLines();
+      else if (s.chatOpen()) s.setChatOpen(false);
       return;
     }
     if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]")) return;
@@ -242,11 +245,21 @@ export function Review() {
     else if (e.key === "x" && cur) s.toggleCollapsed(cur);
     else if (e.key === "[") s.setRailOpen(!s.railOpen());
     else if (e.key === "]") s.setNotesOpen(!s.notesOpen());
-    else return;
+    else if (e.key === "?") s.chatOpen() ? s.setChatOpen(false) : s.askAbout(s.chatScope());
+    else if (e.key === "a") {
+      const scope = linesToAsk(s);
+      if (!scope) return;
+      s.askAbout(scope);
+    } else return;
     e.preventDefault();
   };
   window.addEventListener("keydown", onKey);
   onCleanup(() => window.removeEventListener("keydown", onKey));
+  // Dragging across diff lines bands whole lines, as `a` would, instead of the browser's text highlight.
+  const onSel = () => s.setSelLines(selectedLines());
+  document.addEventListener("selectionchange", onSel);
+  onCleanup(() => document.removeEventListener("selectionchange", onSel));
+  createEffect(() => document.body.classList.toggle("line-select", !!s.selLines()));
 
   return (
     <div class="flex h-dvh flex-col">
@@ -256,12 +269,13 @@ export function Review() {
           <>
             <VerdictChip />
             <ProgressRing />
+            <AskButton />
           </>
         }
       />
       <div
-        class="relative grid min-h-0 flex-1 transition-[grid-template-columns] duration-300 ease-[cubic-bezier(.2,.7,.2,1)] lg:grid-cols-[var(--rw)_minmax(0,1fr)]"
-        style={{ "--rw": s.railOpen() ? `${RAIL_W}px` : "0px" }}
+        class="relative grid min-h-0 flex-1 transition-[grid-template-columns] duration-300 ease-[cubic-bezier(.2,.7,.2,1)] lg:grid-cols-[var(--rw)_minmax(0,1fr)_var(--cw)]"
+        style={{ "--rw": s.railOpen() ? `${RAIL_W}px` : "0px", "--cw": s.chatOpen() ? `${CHAT_W}px` : "0px" }}
       >
         <PanelHandle
           side="left"
@@ -312,6 +326,9 @@ export function Review() {
           </Show>
           </div>
         </main>
+        <Show when={s.chatOpen()}>
+          <ChatPanel />
+        </Show>
       </div>
     </div>
   );
@@ -1020,7 +1037,12 @@ function FileBlock(props: { file: ReviewFile; watchHead: (el: HTMLElement) => vo
   onMount(() => {
     onCleanup(watchRange(section, setInRange));
     if (!("oncontentvisibilityautostatechange" in section)) return createEffect(() => setPainted(inRange()));
-    const onState = (e: Event) => setPainted(!(e as Event & { skipped: boolean }).skipped);
+    // The diff's chunks skip layout on their own too, and their events bubble up here: a chunk
+    // further down going off screen said nothing about the section, but read as "not painted"
+    // and left the margin unplaced (cards stacked at the top, a folded file still full height).
+    const onState = (e: Event) => {
+      if (e.target === section) setPainted(!(e as Event & { skipped: boolean }).skipped);
+    };
     section.addEventListener("contentvisibilityautostatechange", onState);
     onCleanup(() => section.removeEventListener("contentvisibilityautostatechange", onState));
   });
@@ -1288,9 +1310,21 @@ function Line(props: {
   const l = props.line;
   if (l.kind === "hunk") {
     return (
-      <div class="flex h-6 items-center gap-1.5 pl-1 text-mu">
-        <Icon name="unfold_more" class="text-[16px]" />
-        <span class="truncate rounded-full bg-hov px-3 text-xs leading-5">{l.text}</span>
+      // A break in the diff: how much unchanged code is left out here, and where it resumes.
+      // Not clickable (the skipped lines aren't in the diff), so no expand icon; the raw header is the tooltip.
+      <div class="flex h-6 items-center gap-2 pr-5 pl-3 text-xs text-mu" title={l.text}>
+        <span class="h-px w-3 shrink-0 bg-ln" />
+        <Show when={l.hidden || l.context}>
+          <span class="truncate">
+            {l.hidden ? `${plural(l.hidden, "unchanged line")} skipped` : ""}
+            {l.hidden && l.context ? " · " : ""}
+            <Show when={l.context}>
+              {l.hidden ? "in " : "In "}
+              <b class="font-mono font-medium text-tx/80">{l.context}</b>
+            </Show>
+          </span>
+        </Show>
+        <span class="h-px flex-1 bg-ln" />
       </div>
     );
   }
@@ -1299,19 +1333,27 @@ function Line(props: {
   const flag = props.flag;
   const resolved = () => !!flag && s.resolved().has(flag.id);
   const color = () => (!flag ? undefined : resolved() ? "var(--color-mu)" : flagColor(flag.kind));
+  // In the lines the open chat is about: a pink band, like the design's ask-from-lines.
+  const within = (r: { file: string; side: string; start: number; end: number } | null) =>
+    !!r && r.file === props.file.file && r.side === a.side && a.line >= r.start && a.line <= r.end;
+  const asked = () => within(s.selLines()) || within(s.askedLines());
   return (
     <div
       id={`L:${props.file.file}:${a.side}:${a.line}`}
       class="relative flex h-6"
-      classList={{ "rounded-lg": !!flag || s.isLit(key) }}
+      classList={{ "rounded-lg": (!!flag || s.isLit(key)) && !asked() }}
       onMouseEnter={() => s.setHoverLine(key)}
       style={{
-        background: flag ? `color-mix(in srgb, ${color()} ${resolved() ? 8 : 13}%, var(--color-code))` : undefined,
+        background: asked()
+          ? "var(--color-pkbg)"
+          : flag
+            ? `color-mix(in srgb, ${color()} ${resolved() ? 8 : 13}%, var(--color-code))`
+            : undefined,
         "box-shadow": s.isLit(key) ? `inset 0 0 0 1.5px ${color() ?? "var(--color-tx)"}` : undefined,
       }}
     >
       {/* Faded with a text color, never opacity: opacity on thousands of elements makes each one its own blend. */}
-      <span class="relative shrink-0 pr-2 text-right whitespace-nowrap select-none" style={{ width: `${props.gutter}px` }} classList={{ "text-mu/50": l.kind === "del", "text-mu/80": l.kind !== "del" }} title={l.kind === "del" ? "old line" : "line"}>
+      <span class="relative shrink-0 pr-2 text-right whitespace-nowrap select-none" style={{ width: `${props.gutter}px` }} classList={{ "text-pkink": asked(), "text-mu/50": !asked() && l.kind === "del", "text-mu/80": !asked() && l.kind !== "del" }} title={l.kind === "del" ? "old line" : "line"}>
         {/* Fold arrow: on hover for a line that opens a block, always while it's folded. */}
         <Show when={props.fold && (props.fold.folded || s.isHoverLine(key))}>
           <button
@@ -1339,7 +1381,15 @@ function Line(props: {
       {/* Only the hovered line gets a button: thousands of sticky buttons made scrolling stutter. */}
       <Show when={s.isHoverLine(key)}>
         <button
-          class="appear sticky right-2 my-0.5 ml-auto grid size-5 shrink-0 place-items-center rounded-full bg-pk text-[15px] text-ink shadow-[0_1px_3px_rgb(0_0_0/.18)]"
+          class="appear sticky right-8 my-0.5 ml-auto grid size-5 shrink-0 place-items-center rounded-full bg-tx text-[13px] text-bg shadow-[0_1px_3px_rgb(0_0_0/.18)]"
+          title="Ask about this line (a); select lines first to ask about several"
+          aria-label={`Ask about line ${a.line}`}
+          onClick={() => s.askAbout({ kind: "lines", file: props.file.file, side: a.side, start: a.line, end: a.line, text: l.text })}
+        >
+          <Icon name="forum" />
+        </button>
+        <button
+          class="appear sticky right-2 my-0.5 ml-1.5 grid size-5 shrink-0 place-items-center rounded-full bg-pk text-[15px] text-ink shadow-[0_1px_3px_rgb(0_0_0/.18)]"
           title="Comment on this line"
           aria-label={`Comment on line ${a.line}`}
           onClick={() => s.openComposer({ file: props.file.file, side: a.side, line: a.line, lineText: l.text, editingId: null, replyTo: null })}
@@ -1962,6 +2012,7 @@ function EndOfDiff() {
         <span><Kbd>n</Kbd> next flag</span>
         <span><Kbd>r</Kbd> reviewed</span>
         <span><Kbd>x</Kbd> fold file</span>
+        <span><Kbd>?</Kbd> ask</span>
       </span>
     </div>
   );

@@ -1,6 +1,7 @@
 import { join, normalize, resolve } from "node:path";
-import { type Annotation, type BriefingFacts, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, type ReviewPayload, type SubmitResult } from "@changestack/schema";
+import { type Annotation, type BriefingFacts, ChatScope, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, type ReviewPayload, type SubmitResult } from "@changestack/schema";
 import { z } from "zod";
+import type { Chat } from "./chat";
 import { refreshCi } from "./facts";
 import { deleteDraft, loadDrafts, prScope, removeDrafts, upsertDrafts } from "./drafts";
 import { type PullRequest, type ReviewComment, submitReview } from "./gh";
@@ -29,6 +30,7 @@ export interface ReviewState {
   facts: BriefingFacts | null;
   /** CodeRabbit's comments; filled in once the fetch at startup returns. */
   coderabbit: CodeRabbitComment[];
+  chat: Chat;
 }
 
 const DraftsPut = z.object({ drafts: z.array(Draft).max(1000) });
@@ -56,6 +58,82 @@ async function handleDrafts(req: Request, url: URL, state: ReviewState): Promise
 }
 
 const isJson = (req: Request) => req.headers.get("content-type")?.startsWith("application/json") ?? false;
+
+const ChatAsk = z.object({
+  question: z.string().trim().min(1).max(4000),
+  scope: ChatScope,
+  /** A `claude --model` value: an alias or a full model id. */
+  model: z.string().regex(/^[\w.:\[\]-]{1,100}$/).optional(),
+});
+
+/** Server-sent events: the whole chat state on connect, then every change as it happens. */
+function chatEvents(req: Request, state: ReviewState): Response {
+  const enc = new TextEncoder();
+  let unsubscribe = () => {};
+  let ping: ReturnType<typeof setInterval> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      const send = (ev: unknown) => {
+        try {
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
+        } catch {
+          stop();
+        }
+      };
+      const stop = () => {
+        unsubscribe();
+        clearInterval(ping);
+      };
+      send({ type: "state", state: state.chat.state });
+      unsubscribe = state.chat.subscribe(send);
+      // A comment line every 8s keeps Bun's 10s idle timeout from closing the stream.
+      ping = setInterval(() => {
+        try {
+          ctrl.enqueue(enc.encode(": ping\n\n"));
+        } catch {
+          stop();
+        }
+      }, 8_000);
+      req.signal.addEventListener("abort", () => {
+        stop();
+        try {
+          ctrl.close();
+        } catch {}
+      });
+    },
+    cancel() {
+      unsubscribe();
+      clearInterval(ping);
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
+}
+
+/**
+ * GET /api/chat → the PR's threads (the last is open) · POST /api/chat {question, scope} → ask
+ * POST /api/chat/new → start a fresh thread · POST /api/chat/stop → stop the running answer.
+ * GET /api/chat/events → the state, then each change, as server-sent events.
+ */
+async function handleChat(req: Request, url: URL, state: ReviewState): Promise<Response> {
+  if (req.method === "GET" && url.pathname === "/api/chat") return Response.json(state.chat.state);
+  if (req.method === "GET" && url.pathname === "/api/chat/events") return chatEvents(req, state);
+  if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+  if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
+  if (url.pathname === "/api/chat/new") {
+    state.chat.newThread();
+    return Response.json(state.chat.state);
+  }
+  if (url.pathname === "/api/chat/stop") {
+    state.chat.stop();
+    return Response.json(state.chat.state);
+  }
+  if (url.pathname !== "/api/chat") return Response.json({ error: "not found" }, { status: 404 });
+  const body = ChatAsk.safeParse(await req.json().catch(() => null));
+  if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
+  const err = state.chat.ask(body.data.question, body.data.scope, body.data.model);
+  if (err) return Response.json({ error: err }, { status: 409 });
+  return Response.json(state.chat.state);
+}
 
 /**
  * POST /api/submit {body?} → post every draft of this PR as one COMMENT review.
@@ -135,6 +213,7 @@ export function startServer(state: ReviewState, port: number, retry: () => boole
       return Response.json(state.status);
     }
     if (url.pathname === "/api/drafts" || url.pathname.startsWith("/api/drafts/")) return handleDrafts(req, url, state);
+    if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) return handleChat(req, url, state);
     if (url.pathname === "/api/submit" && req.method === "POST") return handleSubmit(req, state);
     if (url.pathname.startsWith("/api/")) return Response.json({ error: "not found" }, { status: 404 });
 
