@@ -136,7 +136,8 @@ export function createStore() {
   // ---------- per-viewer state ----------
   const [groupBy, setGroupByRaw] = createSignal<GroupBy>(loadJson("changestack:groupBy", "tier"));
   const setGroupBy = (g: GroupBy) => {
-    setGroupByRaw(g);
+    if (g === groupBy()) return;
+    keepPlace(() => setGroupByRaw(g));
     saveJson("changestack:groupBy", g);
   };
   const [railOpen, setRailOpenRaw] = createSignal<boolean>(loadJson("changestack:railOpen", true));
@@ -430,6 +431,36 @@ export function createStore() {
   /** The file at the top of the diff, tracked from scroll. */
   const [current, setCurrent] = createSignal<string | null>(null);
   const isCurrent = createSelector(current);
+
+  /**
+   * Run `reorder`, which moves files around in the diff and the file list, and stay on the file
+   * being read: at the same height in the diff, and in view in the list.
+   */
+  const keepPlace = (reorder: () => void) => {
+    const file = current();
+    const section = () => (file ? document.getElementById(`F:${file}`) : null);
+    const scroller = section()?.closest("main");
+    if (!file || !scroller) return reorder();
+    const height = () => section()!.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const was = height();
+    setJump(null);
+    reorder();
+    // Files now above it render a frame or two later at their real heights, so correct again.
+    let frames = 6;
+    const settle = () => {
+      if (!section()) return;
+      scroller.scrollTop += height() - was;
+      if (--frames) return void requestAnimationFrame(settle);
+      setCurrent(file);
+      const row = document.querySelector<HTMLElement>(`[data-row="${CSS.escape(file)}"]`);
+      const list = row?.closest("nav");
+      if (!row || !list) return;
+      const r = row.getBoundingClientRect();
+      const n = list.getBoundingClientRect();
+      if (r.top < n.top || r.bottom > n.bottom) list.scrollTop += r.top - n.top - n.height / 2;
+    };
+    settle();
+  };
 
   /** The line a hovered note points at, lit in the diff. */
   /** The diff line under the pointer; only it renders a + comment button. */

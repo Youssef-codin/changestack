@@ -645,6 +645,7 @@ function FileRow(props: { file: ReviewFile }) {
   return (
     <div
       ref={row}
+      data-row={f.file}
       class="twig my-0.5 flex items-center gap-2 rounded-full py-1 pr-2 pl-1 transition-colors duration-200"
       classList={{ "bg-pkbg": s.isCurrent(f.file), "hover:bg-hov": !s.isCurrent(f.file) }}
     >
