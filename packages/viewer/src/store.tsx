@@ -76,6 +76,12 @@ export function createStore() {
     const timer = setTimeout(() => void refetch(), POLL_MS);
     onCleanup(() => clearTimeout(timer));
   });
+  /** Tiers exist only once there's a classification; until then a file's tier is a placeholder. */
+  const tiered = () => !!payload.latest?.annotation;
+  /** The reader chose not to wait for the classification. */
+  const [readUntiered, setReadUntiered] = createSignal(false);
+  /** Hold the diff behind a loading screen, rather than show it unsorted and then reshuffle it. */
+  const waiting = () => status()?.state === "classifying" && !tiered() && !readUntiered();
   // Classify again after a failure; polling picks up once the status reads classifying.
   const [retrying, setRetrying] = createSignal(false);
   const retry = async () => {
@@ -614,6 +620,9 @@ export function createStore() {
   return {
     payload,
     status,
+    tiered,
+    waiting,
+    readWithoutTiers: () => setReadUntiered(true),
     retry,
     retrying,
     offline,

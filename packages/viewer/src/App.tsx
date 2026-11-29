@@ -1,3 +1,4 @@
+import type { ClassifyStatus } from "@changestack/schema";
 import { createSignal, Match, Show, Switch } from "solid-js";
 import { Briefing } from "./Briefing";
 import { Icon } from "./icons";
@@ -6,6 +7,7 @@ import { Review } from "./Review";
 import { createStore, StoreProvider, useStore } from "./store";
 import { SubmitDrawer } from "./Submit";
 import { Tooltip } from "./Tooltip";
+import { plural, TopBar } from "./ui";
 
 /** Two screens: the Briefing opens first, Review is the diff. Submit is a drawer over either. */
 export function App() {
@@ -15,6 +17,9 @@ export function App() {
       <Switch>
         <Match when={store.screen() === "briefing"}>
           <Briefing />
+        </Match>
+        <Match when={store.screen() === "review" && store.waiting()}>
+          <Classifying />
         </Match>
         <Match when={store.screen() === "review"}>
           <Review />
@@ -46,6 +51,28 @@ function OfflineBanner() {
         </span>
       </div>
     </Show>
+  );
+}
+
+/** The diff screen while the model is still sorting it. */
+function Classifying() {
+  const s = useStore();
+  const status = () => s.status() as Extract<ClassifyStatus, { state: "classifying" }>;
+  const elapsed = () => Math.max(0, Math.round((s.now() - Date.parse(status().startedAt)) / 1000));
+  return (
+    <div class="flex h-dvh flex-col">
+      <TopBar />
+      <div class="grid flex-1 place-content-center justify-items-center gap-3 px-6 text-center" role="status">
+        <Icon name="progress_activity" class="spin text-[44px] text-pk" />
+        <h1 class="m-0 text-2xl font-semibold">Sorting the diff…</h1>
+        <p class="m-0 max-w-[60ch] text-mu">
+          Classifying {plural(status().files, "file")} with {status().model}, {elapsed()}s. {status().detail}
+        </p>
+        <button class="mt-2 text-sm text-mu underline underline-offset-2 hover:text-tx" onClick={s.readWithoutTiers}>
+          Read it now without tiers
+        </button>
+      </div>
+    </div>
   );
 }
 

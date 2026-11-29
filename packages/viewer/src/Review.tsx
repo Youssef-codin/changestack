@@ -36,7 +36,7 @@ export function Review() {
 
   // What the diff column lists: files in reading order, and By feature, a heading before each feature's files.
   const entries = createMemo<(ReviewFile | Group)[]>(() => {
-    if (s.groupBy() === "tier") return s.order();
+    if (s.groupBy() === "tier" || !s.tiered()) return s.order();
     const out: (ReviewFile | Group)[] = [];
     const seen = new Set<string>();
     for (const g of featureGroups(s.model())) {
@@ -449,6 +449,7 @@ function Rail() {
       inert={!s.railOpen()}
     >
       <nav class="scroll-quiet min-h-0 flex-1 overflow-auto pt-1.5 pr-3.5 pb-2.5 pl-[18px]" aria-label="Files">
+        <Show when={s.tiered()} fallback={<div class="mt-3"><For each={s.files()}>{(f) => <FileRow file={f} />}</For></div>}>
         <Show
           when={s.groupBy() === "feature"}
           fallback={
@@ -503,6 +504,7 @@ function Rail() {
               </Fold>
             )}
           </For>
+        </Show>
         </Show>
       </nav>
 
@@ -822,7 +824,9 @@ function Tools(props: { headShown: (file: string) => boolean }) {
             {/* The file's own header says all this while it's on screen; repeat it only once it scrolls away. */}
             <Show when={!props.headShown(f().file)}>
             <>
-            <TierBadge tier={f().tier} />
+            <Show when={s.tiered()}>
+              <TierBadge tier={f().tier} />
+            </Show>
             <button class="min-w-0 truncate text-left font-mono text-tx" title={`${f().file}: back to the top of this file`} onClick={() => s.go("review", { file: f().file })}>
               <span class="text-mu max-xl:hidden">{f().dir}</span>
               <b class="font-medium">{f().name}</b>
@@ -1080,7 +1084,9 @@ function FileBlock(props: { file: ReviewFile; watchHead: (el: HTMLElement) => vo
         >
           <Icon name="keyboard_arrow_down" class={`transition-[rotate] ${open() ? "" : "-rotate-90"}`} />
         </button>
-        <TierTag tier={f.tier} />
+        <Show when={s.tiered()}>
+          <TierTag tier={f.tier} />
+        </Show>
         <span class="min-w-0 font-mono text-[15px] font-semibold break-all">
           <small class="font-normal text-mu">{f.dir}</small>
           {f.name}

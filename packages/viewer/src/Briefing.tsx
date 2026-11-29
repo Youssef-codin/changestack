@@ -524,7 +524,7 @@ function ResumeButton() {
 function Features() {
   const s = useStore();
   return (
-    <For each={featureGroups(s.model())} fallback={<p class="py-3 text-sm text-mu">Features show here once classification finishes.</p>}>
+    <For each={s.tiered() ? featureGroups(s.model()) : []} fallback={<p class="py-3 text-sm text-mu">Features show here once classification finishes.</p>}>
       {(g) => (
         <button
           class="grid w-full grid-cols-[24px_1fr] gap-x-2.5 border-b border-ln py-3 text-left hover:[&_b]:text-pkink"
