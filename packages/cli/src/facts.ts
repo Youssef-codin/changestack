@@ -2,9 +2,7 @@ import type { BriefingFacts } from "@changestack/schema";
 import { type PullRequest, prChecks } from "./gh";
 import type { FileDiff } from "./git";
 import type { Harness } from "./harness";
-
-/** Test files by name: `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.go`, or anything under a tests dir. */
-const TEST_FILE = /(^|\/)(__tests__|tests?|spec)\/|\.(test|spec)\.[a-z0-9]+$|(^|\/)test_[^/]+\.py$|_test\.(go|py)$/i;
+import { TEST_FILE } from "./rules";
 
 /** Re-ask GitHub about CI at most this often, and only while someone is looking. */
 const CI_TTL_MS = 30_000;
