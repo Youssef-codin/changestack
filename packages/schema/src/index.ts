@@ -192,6 +192,36 @@ export const ReviewPayload = z.object({
 });
 export type ReviewPayload = z.infer<typeof ReviewPayload>;
 
+/** What the reviewer saw when they marked a file reviewed; see the viewer's marks.ts. */
+export const ReviewMark = z.object({
+  /** Hash of the file's diff, ignoring line numbers. The mark holds while it matches. */
+  sig: z.string(),
+  /** Hashes of the added and removed lines, to point out the ones that are new since. */
+  lines: z.array(z.string()),
+});
+export type ReviewMark = z.infer<typeof ReviewMark>;
+
+const SeenFiles = z.object({ head: z.string(), files: z.array(z.string()) });
+
+/** One PR's reviewed marks, kept across pushes and restarts. */
+export const MarkSet = z.object({
+  version: z.literal(1),
+  files: z.record(z.string(), ReviewMark),
+  /** The diff's files at the head where a mark last changed. */
+  seen: SeenFiles.nullable(),
+  /** The diff's files at the head before that one. */
+  before: z.array(z.string()).nullable(),
+});
+export type MarkSet = z.infer<typeof MarkSet>;
+
+/** Body of PUT /api/marks. */
+export const MarksPatch = z.object({ set: z.record(z.string(), ReviewMark), unset: z.array(z.string()), seen: SeenFiles });
+export type MarksPatch = z.infer<typeof MarksPatch>;
+
+/** GET /api/ping. `head` is the commit this server shows; `latestHead` the PR's newest one GitHub reported. */
+export const Ping = z.object({ ok: z.literal(true), head: z.string(), latestHead: z.string() });
+export type Ping = z.infer<typeof Ping>;
+
 /** Body of POST /api/submit's success response. */
 export const SubmitResult = z.object({ url: z.string(), posted: z.number(), inBody: z.number() });
 export type SubmitResult = z.infer<typeof SubmitResult>;

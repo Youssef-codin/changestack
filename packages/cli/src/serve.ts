@@ -1,10 +1,11 @@
 import { join, normalize, resolve } from "node:path";
-import { type Annotation, type BriefingFacts, ChatScope, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, type ReviewPayload, type SubmitResult } from "@changestack/schema";
+import { type Annotation, type BriefingFacts, ChatScope, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, MarksPatch, type Ping, type ReviewPayload, type SubmitResult } from "@changestack/schema";
 import { z } from "zod";
 import type { Chat } from "./chat";
 import { refreshCi } from "./facts";
 import { deleteDraft, loadDrafts, prScope, removeDrafts, upsertDrafts } from "./drafts";
-import { type PullRequest, type ReviewComment, submitReview } from "./gh";
+import { type PullRequest, prHead, type ReviewComment, submitReview } from "./gh";
+import { loadMarks, saveMarks } from "./marks";
 
 /** Built viewer location when running from source. Override with CHANGESTACK_VIEWER_DIR. */
 const VIEWER_DIR = process.env.CHANGESTACK_VIEWER_DIR ?? resolve(import.meta.dir, "../../viewer/dist");
@@ -56,6 +57,19 @@ async function handleDrafts(req: Request, url: URL, state: ReviewState): Promise
   }
   return Response.json({ error: "not found" }, { status: 404 });
 }
+
+/** GET /api/marks → this PR's MarkSet · PUT MarksPatch → apply it. */
+async function handleMarks(req: Request, state: ReviewState): Promise<Response> {
+  if (req.method === "GET") return Response.json(loadMarks(state.root, state.pr.number));
+  if (req.method !== "PUT") return Response.json({ error: "not found" }, { status: 404 });
+  if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
+  const body = MarksPatch.safeParse(await req.json().catch(() => null));
+  if (!body.success) return Response.json({ error: body.error.message }, { status: 400 });
+  return Response.json(saveMarks(state.root, state.pr.number, body.data));
+}
+
+/** Re-ask GitHub for the PR's head at most this often, and only while a viewer is open. */
+const HEAD_TTL_MS = 60_000;
 
 const isJson = (req: Request) => req.headers.get("content-type")?.startsWith("application/json") ?? false;
 
@@ -182,6 +196,17 @@ async function handleSubmit(req: Request, state: ReviewState): Promise<Response>
  */
 export function startServer(state: ReviewState, port: number, retry: () => boolean) {
   const ciTries = { busy: false, at: Date.now() };
+  const head = { latest: state.pr.headRefOid, busy: false, at: Date.now() };
+  const refreshHead = () => {
+    if (head.busy || Date.now() - head.at < HEAD_TTL_MS) return;
+    head.busy = true;
+    head.at = Date.now();
+    prHead(state.root, state.pr)
+      .then((oid) => (head.latest = oid))
+      // Offline or rate limited: keep the last answer and ask again later.
+      .catch(() => {})
+      .finally(() => (head.busy = false));
+  };
   const fetch = async (req: Request) => {
     const url = new URL(req.url);
 
@@ -205,8 +230,13 @@ export function startServer(state: ReviewState, port: number, retry: () => boole
       };
       return Response.json(payload);
     }
-    // Cheap liveness check, so the viewer can tell when the CLI has stopped.
-    if (url.pathname === "/api/ping") return Response.json({ ok: true });
+    // Cheap liveness check, so the viewer can tell when the CLI has stopped or the PR has moved on.
+    if (url.pathname === "/api/ping") {
+      refreshHead();
+      const ping: Ping = { ok: true, head: state.pr.headRefOid, latestHead: head.latest };
+      return Response.json(ping);
+    }
+    if (url.pathname === "/api/marks") return handleMarks(req, state);
     if (url.pathname === "/api/classify" && req.method === "POST") {
       if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
       if (!retry()) return Response.json({ error: `can't classify while ${state.status.state}` }, { status: 409 });

@@ -1,9 +1,11 @@
-import type { ChatScope, ChatSet, Draft, ReviewPayload, SubmitResult } from "@changestack/schema";
+import type { ChatScope, ChatSet, Draft, MarkSet, Ping, ReviewMark, ReviewPayload, SubmitResult } from "@changestack/schema";
 import { createStore as createDeepStore, reconcile } from "solid-js/store";
-import { batch, createContext, createEffect, createMemo, createResource, createSelector, createSignal, onCleanup, useContext } from "solid-js";
+import { batch, createContext, createEffect, createMemo, createResource, createSelector, createSignal, on, onCleanup, untrack, useContext } from "solid-js";
 import type { Region } from "./folds";
 import { syntaxFor } from "./syntaxFolds";
 import { type Def, indexDefs } from "./definitions";
+import type { DiffLine } from "./diff";
+import { addedSince, fetchMarks, linesSince, markOf, putMarks } from "./marks";
 import { anchorKey, copyText, draftsPrompt, fetchDrafts, newId, putDrafts, reanchor, removeDraft, type Side, submitReview } from "./drafts";
 import {
   buildModel,
@@ -91,11 +93,18 @@ export function createStore() {
 
   // Is the CLI still there? Drafts save through it, so say so plainly when it's gone.
   const [offline, setOffline] = createSignal(false);
+  /** The PR's newest head, once it's past the one shown. */
+  const [newHead, setNewHead] = createSignal<string | null>(null);
   const ping = async () => {
     try {
       const res = await fetch("/api/ping", { cache: "no-store" });
-      // Back after a restart: the new run may have a different status or classification.
-      if (res.ok && offline()) void refetch();
+      if (res.ok) {
+        const { head, latestHead } = (await res.json()) as Ping;
+        const shown = payload.latest?.pr.headRefOid;
+        // Back after a restart, which may be quicker than a ping: the new run may show other commits.
+        if (offline() || (shown && head !== shown)) void refetch();
+        setNewHead(latestHead !== head ? latestHead : null);
+      }
       setOffline(!res.ok);
     } catch {
       setOffline(true);
@@ -121,7 +130,7 @@ export function createStore() {
   const model = createMemo(() => (review() ? buildModel(review()!) : empty));
   const pr = () => review()?.pr;
   const keyBase = () => `changestack:pr-${pr()?.number ?? 0}:${pr()?.headRefOid ?? "none"}`;
-  // The pre-redesign key, so reviewed marks already made survive.
+  // Where reviewed marks were kept before the server had them, so ones already made survive.
   const reviewedKey = () => `changestack:reviewed:pr-${pr()?.number ?? 0}:${pr()?.headRefOid ?? "none"}`;
 
   // ---------- per-viewer state ----------
@@ -141,19 +150,67 @@ export function createStore() {
     saveJson("changestack:notesOpen", v);
   };
 
-  const [reviewed, setReviewed] = createSignal(new Set<string>());
+  // ---------- reviewed marks, saved on the server so they outlive pushes and restarts ----------
+  const [markSet, { mutate: setMarkSet }] = createResource(fetchMarks);
+  const noMarks: MarkSet = { version: 1, files: {}, seen: null, before: null };
+  const marks = () => (markSet.state === "errored" ? noMarks : (markSet.latest ?? noMarks));
+  const marksLoaded = () => markSet.state === "ready" || markSet.state === "errored";
+  /** Each file as a mark made now would record it. */
+  const marksNow = createMemo(() => new Map(model().files.map((f) => [f.file, markOf(f)])));
+  /** Marked, and the file's diff is still what was marked. */
+  const reviewed = createMemo(() => new Set(model().files.filter((f) => marks().files[f.file]?.sig === marksNow().get(f.file)!.sig).map((f) => f.file)));
+  /** Marked once, but the file's diff has changed since: each with its new lines. */
+  const changedSince = createMemo(() => {
+    const m = new Map<string, Set<DiffLine>>();
+    for (const f of model().files) {
+      const mark = marks().files[f.file];
+      if (mark && !reviewed().has(f.file)) m.set(f.file, linesSince(f, mark));
+    }
+    return m;
+  });
+  /** Files a push added since the reviewer last marked something. */
+  const newSince = createMemo(() => addedSince(marks(), pr()?.headRefOid ?? "", model().files.map((f) => f.file)));
+
+  // Saves go one at a time, so a slow one can't undo a later one.
+  let saving: Promise<unknown> = Promise.resolve();
+  const saveMarks = (set: Record<string, ReviewMark>, unset: string[]) => {
+    const before = marks();
+    const seen = { head: pr()!.headRefOid, files: model().files.map((f) => f.file) };
+    const files = { ...before.files, ...set };
+    for (const f of unset) delete files[f];
+    // Shown at once; the server works out `before` and its answer replaces this.
+    const moved = before.seen !== null && before.seen.head !== seen.head;
+    setMarkSet({ version: 1, files, seen, before: moved ? before.seen!.files : before.before });
+    saving = saving.then(async () => {
+      try {
+        await putMarks({ set, unset, seen });
+      } catch (e) {
+        setError(`Couldn't save reviewed marks: ${e instanceof Error ? e.message : String(e)}. Is changestack still running?`);
+      }
+    });
+  };
+
   const [resolved, setResolved] = createSignal(new Set<string>());
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const [uncapped, setUncapped] = createSignal(new Set<string>());
-  createEffect(() => {
-    const files = model().files;
-    const rev = new Set(loadJson<string[]>(reviewedKey(), []));
-    setReviewed(rev);
-    setResolved(new Set(loadJson<string[]>(`${keyBase()}:resolved`, [])));
-    // A deleted file is only red lines; fold it unless a flag or comment points into it.
-    const goneQuietly = (f: (typeof files)[number]) => f.status === "deleted" && !f.flags.length && !f.rabbit.length;
-    setCollapsed(new Set(files.filter((f) => COLLAPSED_BY_DEFAULT.includes(f.tier) || rev.has(f.file) || goneQuietly(f)).map((f) => f.file)));
-  });
+  // Set up folding when the diff or annotation loads, not on every mark.
+  createEffect(
+    on([model, marksLoaded], ([m, loaded]) => {
+      if (!loaded || !m.files.length) return;
+      untrack(() => {
+        const old = loadJson<string[]>(reviewedKey(), []);
+        if (old.length && !marks().seen) {
+          saveMarks(Object.fromEntries(old.flatMap((f) => (marksNow().has(f) ? [[f, marksNow().get(f)!]] : []))), []);
+        }
+        setResolved(new Set(loadJson<string[]>(`${keyBase()}:resolved`, [])));
+        // A deleted file is only red lines; fold it unless a flag or comment points into it.
+        const goneQuietly = (f: (typeof m.files)[number]) => f.status === "deleted" && !f.flags.length && !f.rabbit.length;
+        // A file that changed since it was marked is shown, whatever its tier: that change is unread.
+        const fold = (f: (typeof m.files)[number]) => !changedSince().has(f.file) && (COLLAPSED_BY_DEFAULT.includes(f.tier) || reviewed().has(f.file) || goneQuietly(f));
+        setCollapsed(new Set(m.files.filter(fold).map((f) => f.file)));
+      });
+    }),
+  );
 
   // The same set back when nothing changes, so a no-op (every jump unfolds its target) doesn't
   // notify every file that reads the set.
@@ -165,20 +222,16 @@ export function createStore() {
     return next;
   };
   const toggleReviewed = (file: string) => {
-    const next = toggled(reviewed(), file);
-    setReviewed(next);
-    saveJson(reviewedKey(), [...next]);
+    if (reviewed().has(file)) return saveMarks({}, [file]);
+    saveMarks({ [file]: marksNow().get(file)! }, []);
     // Reviewing a file folds it, so the next one moves up.
-    if (next.has(file)) setCollapsed(toggled(collapsed(), file, true));
+    setCollapsed(toggled(collapsed(), file, true));
   };
   /** Mark a whole group reviewed, or unmark it when every file in it already is. */
   const toggleReviewedAll = (files: string[]) => {
-    const on = !files.every((f) => reviewed().has(f));
-    const next = new Set(reviewed());
-    for (const f of files) on ? next.add(f) : next.delete(f);
-    setReviewed(next);
-    saveJson(reviewedKey(), [...next]);
-    if (on) setCollapsed(new Set([...collapsed(), ...files]));
+    if (files.every((f) => reviewed().has(f))) return saveMarks({}, files);
+    saveMarks(Object.fromEntries(files.map((f) => [f, marksNow().get(f)!])), []);
+    setCollapsed(new Set([...collapsed(), ...files]));
   };
   const setFlagResolved = (id: string, on?: boolean) => {
     const next = toggled(resolved(), id, on);
@@ -549,6 +602,9 @@ export function createStore() {
     railOpen,
     setRailOpen,
     reviewed,
+    changedSince,
+    newSince,
+    newHead,
     toggleReviewed,
     toggleReviewedAll,
     setCollapsedAll,

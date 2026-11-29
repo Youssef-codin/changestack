@@ -28,3 +28,6 @@ export const draftsPath = (root: string, scope: string) =>
 /** Cached annotation for one PR at one diff. */
 export const reviewCachePath = (root: string, pr: number, diffHash: string) =>
   join(gitStateDir(root, "reviews"), `pr-${pr}-${diffHash.slice(0, 16)}.json`);
+
+/** Reviewed marks for one PR. */
+export const marksPath = (root: string, pr: number) => join(gitStateDir(root, "marks"), `pr-${pr}.json`);

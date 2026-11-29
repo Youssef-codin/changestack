@@ -34,6 +34,8 @@ export interface ParsedFile {
   lines: DiffLine[];
   additions: number;
   deletions: number;
+  /** This file's part of the diff, as GitHub sent it. */
+  raw: string;
 }
 
 /** Minimal unified-diff parser: enough for `git diff` output. */
@@ -81,6 +83,6 @@ export function parseDiff(diff: string): ParsedFile[] {
         lines.push({ kind: "ctx", oldNo: oldNo++, newNo: newNo++, text: body });
       }
     }
-    return { file, status, lines, additions, deletions };
+    return { file, status, lines, additions, deletions, raw: chunk };
   });
 }

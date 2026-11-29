@@ -69,6 +69,11 @@ export function viewPr(root: string, target: string): PullRequest {
   return JSON.parse(res.stdout) as PullRequest;
 }
 
+/** The PR's newest head commit. Async: the server asks while it serves. */
+export async function prHead(root: string, pr: PullRequest): Promise<string> {
+  return (JSON.parse(await ghAsync(root, ["pr", "view", String(pr.number), "--json", "headRefOid"])) as PullRequest).headRefOid;
+}
+
 /** The PR for the current branch, or null if it has none. */
 export function currentBranchPr(root: string): PullRequest | null {
   const res = gh(root, ["pr", "view", "--json", PR_FIELDS]);

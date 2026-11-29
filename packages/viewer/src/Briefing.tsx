@@ -491,24 +491,33 @@ function ResumeButton() {
   const target = () => s.resume();
   const started = () => s.reviewed().size > 0;
   return (
-    <button
-      class="group flex w-full items-center justify-between gap-4 rounded-3xl bg-tx py-4 pr-[18px] pl-6 text-left text-lg font-semibold text-bg hover:bg-tx/90 disabled:opacity-60"
-      disabled={s.files().length === 0}
-      onClick={() => {
-        const t = target();
-        s.go("review", t ? { file: t.file.file, side: "new", line: t.line } : undefined);
-      }}
-    >
-      <span>
-        {target() ? (started() ? "Resume review" : "Start review") : "All files reviewed"}
-        <small class="block font-mono text-[13px] font-normal opacity-65">
-          {target() ? `at ${target()!.file.name}${target()!.line ? `:${target()!.line}` : ""}` : s.files().length ? "open the diff" : "no files changed"}
-        </small>
-      </span>
-      <span class="grid size-10 place-items-center rounded-full bg-pk text-[20px] text-ink">
-        <Icon name={target() ? "arrow_forward" : "check"} />
-      </span>
-    </button>
+    <>
+      <Show when={s.changedSince().size || s.newSince().size}>
+        <p class="mb-2 text-sm text-mu">
+          <b class="font-semibold text-pkink">Since your last review:</b>{" "}
+          {[s.changedSince().size ? `${s.changedSince().size} reviewed ${s.changedSince().size === 1 ? "file" : "files"} changed` : "", s.newSince().size ? `${s.newSince().size} new ${s.newSince().size === 1 ? "file" : "files"}` : ""].filter(Boolean).join(", ")}.
+          {s.reviewed().size ? ` ${s.reviewed().size} still marked reviewed.` : ""}
+        </p>
+      </Show>
+      <button
+        class="group flex w-full items-center justify-between gap-4 rounded-3xl bg-tx py-4 pr-[18px] pl-6 text-left text-lg font-semibold text-bg hover:bg-tx/90 disabled:opacity-60"
+        disabled={s.files().length === 0}
+        onClick={() => {
+          const t = target();
+          s.go("review", t ? { file: t.file.file, side: "new", line: t.line } : undefined);
+        }}
+      >
+        <span>
+          {target() ? (started() ? "Resume review" : "Start review") : "All files reviewed"}
+          <small class="block font-mono text-[13px] font-normal opacity-65">
+            {target() ? `at ${target()!.file.name}${target()!.line ? `:${target()!.line}` : ""}` : s.files().length ? "open the diff" : "no files changed"}
+          </small>
+        </span>
+        <span class="grid size-10 place-items-center rounded-full bg-pk text-[20px] text-ink">
+          <Icon name={target() ? "arrow_forward" : "check"} />
+        </span>
+      </button>
+    </>
   );
 }
 

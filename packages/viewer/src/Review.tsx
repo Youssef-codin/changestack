@@ -667,6 +667,11 @@ function FileRow(props: { file: ReviewFile }) {
         <Show when={f.status === "deleted"}>
           <Icon name="delete" class="shrink-0 text-[14px] text-delt" title="Deleted in this PR" />
         </Show>
+        <Show when={s.changedSince().has(f.file) || s.newSince().has(f.file)}>
+          <span class="shrink-0 rounded-full bg-pkbg px-1.5 text-[10px] leading-4 font-semibold text-pkink" title={s.changedSince().has(f.file) ? "Changed since you reviewed it" : "Added to the PR since your last review"}>
+            {s.changedSince().has(f.file) ? "changed" : "new"}
+          </span>
+        </Show>
         <Show when={f.unclassified}>
           <span class="size-1.5 shrink-0 rounded-full bg-mu" title={f.unclassified!} />
         </Show>
@@ -1082,6 +1087,7 @@ function FileBlock(props: { file: ReviewFile; watchHead: (el: HTMLElement) => vo
         <span class="font-mono text-[13px] font-medium">
           <span class="text-addt">+{f.additions}</span> <span class="text-delt">−{f.deletions}</span>
         </span>
+        <SinceTag file={f.file} />
         <Show when={f.status !== "modified"}>
           <span class="rounded-full px-2.5 py-0.5 text-xs text-mu shadow-[inset_0_0_0_1px_var(--color-ln)]">{f.status}</span>
         </Show>
@@ -1259,6 +1265,21 @@ const chunks = <T,>(rows: T[]): T[][] => {
   return out;
 };
 
+/** In a file's header: what a push did to it since the reviewer's marks. */
+function SinceTag(props: { file: string }) {
+  const s = useStore();
+  const text = () => {
+    const lines = s.changedSince().get(props.file);
+    if (lines) return lines.size ? `changed since you reviewed: ${plural(lines.size, "new line")}, marked pink` : "changed since you reviewed: no new changed lines";
+    return s.newSince().has(props.file) ? "new since your last review" : null;
+  };
+  return (
+    <Show when={text()}>
+      <span class="rounded-full bg-pkbg px-2.5 py-0.5 text-xs font-medium text-pkink">{text()}</span>
+    </Show>
+  );
+}
+
 /** "deviation, line 14 →" in the file header: jumps to the flagged line. */
 function FlagPointer(props: { flag: FlagItem }) {
   const s = useStore();
@@ -1374,6 +1395,9 @@ function Line(props: {
           </b>
         </Show>
       </span>
+      <Show when={s.changedSince().get(props.file.file)?.has(l)}>
+        <span class="absolute inset-y-0 left-0 w-[3px] bg-pk" title="New since you reviewed this file" />
+      </Show>
       <span class="w-[18px] shrink-0 text-center select-none" classList={{ "text-addt": l.kind === "add", "text-delt": l.kind === "del" }}>
         {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
       </span>
