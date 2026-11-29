@@ -18,3 +18,7 @@ curl -s localhost:4399/api/review   # poll until status.state is "ready"
 ## Tasks board
 
 Work is tracked on the Notion Tasks board (data source `collection://3b7541c6-b441-8008-98ec-000be7ea078f`, Project = changestack). Anything you do that isn't already a task there (fixes, cleanups, docs, follow-ups you find) gets a task too: create it with Project, Status and Priority set, and mark it Done when finished. Move tasks to In progress when you start and Done when they're pushed.
+
+## Commit and push
+
+When you finish a change in this repo, commit and push it without asking, one commit per change. Don't if you were told not to, or the situation is different, such as the user only asking a question.
