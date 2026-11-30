@@ -170,6 +170,19 @@ function Steps(props: { w: WalkthroughData }) {
       setLit({ refs: [], pin: null });
     });
   };
+  // A line cited in an Ask answer lights in this step's code, or in the first step that shows
+  // it; lines no step shows open in the diff instead (store.openCite).
+  let cites = 0;
+  s.onCite((file, start, end) => {
+    const shows = (st: StepDraft) => st.refs.some((r) => r.file === file && r.start <= end && r.end >= start);
+    const i = shows(step()) ? cur() : props.w.steps.findIndex(shows);
+    if (i < 0) return false;
+    batch(() => {
+      go(i);
+      setLit({ refs: [{ file, start, end }], pin: `cite${++cites}` });
+    });
+    return true;
+  });
   const toggleDone = () => {
     const i = cur();
     if (done().includes(i)) return setDone(done().filter((x) => x !== i));
@@ -812,7 +825,9 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
   const blocks = createMemo(() => blocksFor(props.step, (f) => s.files().find((x) => x.file === f)?.lines ?? []));
   const count = () => blocks().reduce((n, b) => n + b.rows.length, 0);
   const isLit = (file: string, n: number | null) => n !== null && props.lit.refs.some((r) => r.file === file && n >= r.start && n <= r.end);
-  // A pinned view element scrolls its first line into view.
+  // A new step starts at the top of its code. Before the pin below, so it can't undo that scroll.
+  createEffect(on(() => props.step, () => pane && (pane.scrollTop = 0)));
+  // A pinned view element, or a cited line, scrolls its first line into view.
   createEffect(
     on(
       () => props.lit.pin,
@@ -828,8 +843,6 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
       },
     ),
   );
-  // A new step starts at the top of its code.
-  createEffect(on(() => props.step, () => pane && (pane.scrollTop = 0)));
   return (
     <section ref={pane} class="relative min-h-0 min-w-0 border-ln max-xl:border-t xl:overflow-y-auto xl:border-l" aria-label="Code">
       <div class="sticky top-0 z-10 flex min-h-[46px] items-center gap-2 border-b border-ln bg-code px-4 text-xs text-mu">

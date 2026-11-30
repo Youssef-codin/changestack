@@ -435,8 +435,8 @@ function CiteChip(props: { cite: Cite }) {
     >
       <button
         class="rounded-full px-2.5 py-0.5 font-mono text-xs text-tx shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov hover:shadow-[inset_0_0_0_1px_var(--color-mu)]"
-        title={`Jump to ${c.file!.file}:${c.start}`}
-        onClick={() => s.go("review", { file: c.file!.file, side: "new", line: c.start })}
+        title={`Show ${c.file!.file}:${c.start}`}
+        onClick={() => s.openCite(c.file!.file, c.start, c.end)}
       >
         {label()}
       </button>
@@ -547,7 +547,7 @@ function MdInline(props: { token: Token }) {
     case "codespan": {
       const c = resolveCite(s, t.text);
       return c?.file ? (
-        <button class="rounded bg-pkbg px-1 font-mono text-[0.88em] text-pkink hover:underline" title={`Jump to ${c.file.file}:${c.start}`} onClick={() => s.go("review", { file: c.file!.file, side: "new", line: c.start })}>
+        <button class="rounded bg-pkbg px-1 font-mono text-[0.88em] text-pkink hover:underline" title={`Show ${c.file.file}:${c.start}`} onClick={() => s.openCite(c.file!.file, c.start, c.end)}>
           {t.text}
         </button>
       ) : (

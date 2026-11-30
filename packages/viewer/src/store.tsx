@@ -448,6 +448,19 @@ export function createStore() {
     go("review", { file: c.file, side: c.side, line: c.placed ? c.line : null });
   };
   const goDraft = (d: Draft) => go("review", { file: d.file, side: d.side, line: d.status === "active" ? d.line : null });
+  /**
+   * Where a cited line in an Ask answer opens. The Walkthrough claims it while it shows, to light
+   * the lines in its own code pane; a handler returning false (lines in no step) falls back to the diff.
+   */
+  let citeHandler: ((file: string, start: number, end: number) => boolean) | null = null;
+  const onCite = (h: typeof citeHandler) => {
+    citeHandler = h;
+    onCleanup(() => citeHandler === h && (citeHandler = null));
+  };
+  const openCite = (file: string, start: number, end: number) => {
+    if (screen() === "walkthrough" && citeHandler?.(file, start, end)) return;
+    go("review", { file, side: "new", line: start });
+  };
   const resume = () => resumeTarget(order(), reviewed(), resolved());
 
   /** The file at the top of the diff, tracked from scroll. */
@@ -701,6 +714,8 @@ export function createStore() {
     goFlag,
     goDraft,
     goRabbit,
+    onCite,
+    openCite,
     jump,
     setJump,
     resume,
