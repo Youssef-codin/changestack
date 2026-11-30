@@ -64,6 +64,13 @@ import i_info from "@material-symbols/svg-400/sharp/info.svg?raw";
 import i_format_list_bulleted from "@material-symbols/svg-400/sharp/format_list_bulleted.svg?raw";
 import i_arrow_back from "@material-symbols/svg-400/sharp/arrow_back.svg?raw";
 import i_cruelty_free from "@material-symbols/svg-400/sharp/cruelty_free.svg?raw";
+import i_lock from "@material-symbols/svg-400/sharp/lock.svg?raw";
+import i_payments from "@material-symbols/svg-400/sharp/payments.svg?raw";
+import i_swap_horiz from "@material-symbols/svg-400/sharp/swap_horiz.svg?raw";
+import i_database from "@material-symbols/svg-400/sharp/database.svg?raw";
+import i_account_tree from "@material-symbols/svg-400/sharp/account_tree.svg?raw";
+import i_route from "@material-symbols/svg-400/sharp/route.svg?raw";
+import i_data_object from "@material-symbols/svg-400/sharp/data_object.svg?raw";
 
 const ICONS = {
   "stacks": i_stacks,
@@ -129,6 +136,13 @@ const ICONS = {
   "right_panel_close": i_right_panel_close,
   "right_panel_open": i_right_panel_open,
   "cruelty_free": i_cruelty_free,
+  "lock": i_lock,
+  "payments": i_payments,
+  "swap_horiz": i_swap_horiz,
+  "database": i_database,
+  "account_tree": i_account_tree,
+  "route": i_route,
+  "data_object": i_data_object,
 } as const;
 
 export type IconName = keyof typeof ICONS;

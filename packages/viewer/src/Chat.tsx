@@ -584,7 +584,7 @@ export function AskButton() {
       title="Ask about this PR (?)"
       onClick={() => {
         if (s.chatOpen()) return s.setChatOpen(false);
-        if (s.screen() !== "review") s.go("review");
+        if (s.screen() === "briefing") s.go("review");
         s.askAbout(s.chatScope());
       }}
     >

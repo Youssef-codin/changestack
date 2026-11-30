@@ -1,0 +1,892 @@
+import type { ExampleTable, LineRef, PseudoLine, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
+import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { AskButton, CHAT_W, ChatPanel } from "./Chat";
+import type { DiffLine } from "./diff";
+import { commentPrefix, highlight } from "./highlight";
+import { Icon, type IconName } from "./icons";
+import { loadJson, saveJson } from "./model";
+import { useStore } from "./store";
+import { TopBar } from "./ui";
+
+/**
+ * The walkthrough: the PR as a few steps, each a view of one behaviour (pseudocode, a sequence or
+ * state diagram, a table of example numbers) beside the exact lines it describes. Hover anything in
+ * the view to light its lines; click to pin them and scroll the code to them. Written on request,
+ * since writing it is a model call; see packages/cli/src/walkthrough.ts.
+ */
+
+const KIND: Record<StepKind, { label: string; icon: IconName; color: string }> = {
+  contract: { label: "Contract", icon: "data_object", color: "var(--color-docs)" },
+  flow: { label: "Flow", icon: "swap_horiz", color: "var(--color-glue)" },
+  access: { label: "Access", icon: "lock", color: "var(--color-risky)" },
+  states: { label: "Status changes", icon: "account_tree", color: "var(--color-glue)" },
+  money: { label: "Money", icon: "payments", color: "var(--color-core)" },
+  data: { label: "Data", icon: "database", color: "var(--color-docs)" },
+  other: { label: "Other", icon: "category", color: "var(--color-generated)" },
+};
+
+type View = "pseudo" | "sequence" | "states" | "example";
+const VIEW_NAME: Record<View, string> = { pseudo: "Pseudocode", sequence: "Sequence", states: "Statuses", example: "Example" };
+
+const base = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+const refLabel = (refs: LineRef[]) =>
+  refs.map((r, i) => `${i && refs[i - 1]!.file === r.file ? "" : `${base(r.file).replace(/\.\w+$/, "")}:`}${r.start}${r.end !== r.start ? `–${r.end}` : ""}`).join(", ");
+
+async function fetchStatus(): Promise<WalkthroughStatus> {
+  const res = await fetch("/api/walkthrough");
+  if (!res.ok) throw new Error(`GET /api/walkthrough → ${res.status}`);
+  return res.json();
+}
+
+export function Walkthrough() {
+  const s = useStore();
+  const [status, { refetch, mutate }] = createResource(fetchStatus);
+  // Follow a walkthrough being written, and a reload to the PR's new commits.
+  createEffect(() => {
+    if (status()?.state !== "writing") return;
+    const t = setTimeout(() => void refetch(), 1500);
+    onCleanup(() => clearTimeout(t));
+  });
+  createEffect(on(() => s.pr()?.headRefOid, (head, prev) => prev && head !== prev && void refetch(), { defer: true }));
+  const write = async () => {
+    const res = await fetch("/api/walkthrough", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return s.setError((body as { error?: string } | null)?.error ?? `Couldn't start the walkthrough (${res.status}).`);
+    mutate(body as WalkthroughStatus);
+  };
+
+  return (
+    <div class="flex h-dvh flex-col">
+      <TopBar
+        right={
+          <>
+            <button
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full py-1.5 pr-3 pl-2.5 text-sm font-semibold shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov"
+              title="Read the whole diff instead"
+              onClick={() => s.go("review")}
+            >
+              <Icon name="layers" class="text-[17px]" />
+              Diff
+            </button>
+            <AskButton />
+          </>
+        }
+      />
+      <Switch>
+        <Match when={status()?.state === "ready" && (status() as Extract<WalkthroughStatus, { state: "ready" }>).walkthrough}>
+          {(w) => <Steps w={w()} />}
+        </Match>
+        <Match when={status()?.state === "writing" && (status() as Extract<WalkthroughStatus, { state: "writing" }>)}>
+          {(st) => <Writing model={st().model} startedAt={st().startedAt} />}
+        </Match>
+        <Match when={status()}>
+          {(st) => <Intro status={st()} onWrite={() => void write()} />}
+        </Match>
+        <Match when={status.error}>
+          <Center>
+            <p class="m-0 text-mu">Couldn't reach changestack. Is it still running?</p>
+          </Center>
+        </Match>
+      </Switch>
+    </div>
+  );
+}
+
+function Center(props: { children: JSX.Element }) {
+  return <div class="grid flex-1 place-content-center justify-items-center gap-3 px-6 text-center">{props.children}</div>;
+}
+
+function Intro(props: { status: WalkthroughStatus; onWrite: () => void }) {
+  const s = useStore();
+  const failed = () => (props.status.state === "error" ? props.status.message : null);
+  const model = () => ("model" in props.status ? props.status.model : "");
+  return (
+    <Center>
+      <span class="grid size-14 place-items-center rounded-full bg-pkbg text-[28px] text-pkink">
+        <Icon name="route" />
+      </span>
+      <h1 class="m-0 text-2xl font-semibold">Read this PR as a walkthrough</h1>
+      <p class="m-0 max-w-[62ch] leading-relaxed text-mu">
+        A few steps, one per behaviour you'd have to sign off: what it's for, and pseudocode, diagrams or example numbers beside the exact lines they describe.
+        Written by {model()} from the diff and the agent's session, in about a minute. It's one model call on your plan; the result is kept until the diff changes.
+      </p>
+      <Show when={failed()}>
+        {(msg) => (
+          <p class="m-0 flex max-w-[70ch] items-start gap-2 rounded-xl bg-del px-3 py-2 text-left text-sm" role="alert">
+            <Icon name="error" class="mt-0.5 text-[16px] text-delt" />
+            <span class="min-w-0 break-words">{msg()}</span>
+          </p>
+        )}
+      </Show>
+      <button
+        class="mt-2 inline-flex items-center gap-2 rounded-full bg-pk py-2.5 pr-5 pl-4 font-semibold text-ink disabled:opacity-50"
+        disabled={s.offline() || s.files().length === 0}
+        onClick={props.onWrite}
+      >
+        <Icon name={failed() ? "refresh" : "route"} class="text-[18px]" />
+        {failed() ? "Try again" : "Write the walkthrough"}
+      </button>
+    </Center>
+  );
+}
+
+function Writing(props: { model: string; startedAt: string }) {
+  const s = useStore();
+  const elapsed = () => Math.max(0, Math.round((s.now() - Date.parse(props.startedAt)) / 1000));
+  return (
+    <Center>
+      <Icon name="progress_activity" class="spin text-[44px] text-pk" />
+      <h1 class="m-0 text-2xl font-semibold">Writing the walkthrough…</h1>
+      <p class="m-0 max-w-[60ch] text-mu">
+        {props.model} is reading the diff and the session, {elapsed()}s. Usually about a minute.
+      </p>
+    </Center>
+  );
+}
+
+/* ---------- the steps ---------- */
+
+/** Lines lit in the code, and the view element pinning them (null while only hovering). */
+interface Lit {
+  refs: LineRef[];
+  pin: string | null;
+}
+
+function Steps(props: { w: WalkthroughData }) {
+  const s = useStore();
+  const key = () => `changestack:walk:${props.w.pr}:${props.w.diffHash.slice(0, 16)}`;
+  const [done, setDoneRaw] = createSignal<number[]>(loadJson(key(), []));
+  const setDone = (d: number[]) => {
+    setDoneRaw(d);
+    saveJson(key(), d);
+  };
+  const [cur, setCur] = createSignal(Math.min(done().length, props.w.steps.length - 1));
+  const step = () => props.w.steps[cur()]!;
+  const [lit, setLit] = createSignal<Lit>({ refs: [], pin: null });
+  const go = (i: number) => {
+    if (i < 0 || i >= props.w.steps.length) return;
+    batch(() => {
+      setCur(i);
+      setLit({ refs: [], pin: null });
+    });
+  };
+  const toggleDone = () => {
+    const i = cur();
+    if (done().includes(i)) return setDone(done().filter((x) => x !== i));
+    setDone([...done(), i]);
+    if (i < props.w.steps.length - 1) go(i + 1);
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]"))) return;
+    if (e.key === "j") go(cur() + 1);
+    else if (e.key === "k") go(cur() - 1);
+    else if (e.key === "r") toggleDone();
+    else if (e.key === "?") s.chatOpen() ? s.setChatOpen(false) : s.askAbout(s.chatScope());
+    else return;
+    e.preventDefault();
+  };
+  window.addEventListener("keydown", onKey);
+  onCleanup(() => window.removeEventListener("keydown", onKey));
+
+  return (
+    <div class="relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[60px_minmax(0,1fr)_var(--cw)]" style={{ "--cw": s.chatOpen() ? `${CHAT_W}px` : "0px" }}>
+      <StepRail w={props.w} cur={cur()} done={done()} onGo={go} />
+      <main class="flex min-h-0 min-w-0 flex-col bg-code">
+        <StepBar step={step()} index={cur()} count={props.w.steps.length} done={done().includes(cur())} onGo={go} onDone={toggleDone} />
+        <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:overflow-hidden">
+          <ViewPane step={step()} index={cur()} lit={lit()} setLit={setLit} />
+          <CodePane step={step()} lit={lit()} />
+        </div>
+      </main>
+      <Show when={s.chatOpen()}>
+        <ChatPanel />
+      </Show>
+    </div>
+  );
+}
+
+/** Numbered dots that open into the step list on hover, over the page. */
+function StepRail(props: { w: WalkthroughData; cur: number; done: number[]; onGo: (i: number) => void }) {
+  return (
+    <aside class="group relative z-30 max-lg:hidden" aria-label="Steps">
+      <div class="absolute inset-y-0 left-0 flex w-[60px] flex-col overflow-hidden border-r border-ln bg-(--side-solid) transition-[width,box-shadow] duration-200 ease-[cubic-bezier(.2,.7,.2,1)] group-focus-within:w-[300px] group-focus-within:shadow-2xl group-hover:w-[300px] group-hover:shadow-2xl">
+        <div class="flex w-[300px] items-center gap-2 px-[18px] pt-4 pb-2 text-xs font-semibold tracking-[.05em] text-mu uppercase">
+          <Icon name="route" class="text-[16px] text-pkink" />
+          <span class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">Walkthrough</span>
+          <span class="ml-auto font-mono font-medium tracking-normal opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            {props.done.length}/{props.w.steps.length}
+          </span>
+        </div>
+        <div class="flex w-[300px] flex-1 flex-col gap-0.5 overflow-y-auto px-[12px] pb-4">
+          <For each={props.w.steps}>
+            {(st, i) => {
+              const isDone = () => props.done.includes(i());
+              const isCur = () => props.cur === i();
+              return (
+                <button
+                  class="flex items-center gap-2.5 rounded-full py-1 pr-2 pl-1.5 text-left text-[13px] font-medium"
+                  classList={{ "bg-pkbg text-pkink": isCur(), "hover:bg-hov": !isCur() }}
+                  title={st.title}
+                  onClick={() => props.onGo(i())}
+                >
+                  <span
+                    class="grid size-[22px] shrink-0 place-items-center rounded-full font-mono text-[11px] font-semibold"
+                    classList={{
+                      "bg-tx text-bg": isDone(),
+                      "shadow-[inset_0_0_0_1.5px_var(--color-pk)]": !isDone() && isCur(),
+                      "text-mu shadow-[inset_0_0_0_1.5px_var(--color-ln)]": !isDone() && !isCur(),
+                    }}
+                  >
+                    <Show when={isDone()} fallback={i() + 1}>
+                      <Icon name="check" class="text-[14px]" />
+                    </Show>
+                  </span>
+                  <span class="min-w-0 flex-1 truncate opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">{st.title}</span>
+                  <span class="size-2 shrink-0 rounded-full opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100" style={{ background: KIND[st.kind].color }} />
+                </button>
+              );
+            }}
+          </For>
+        </div>
+        <div class="w-[300px] border-t border-ln px-[18px] py-3 text-[11px] text-mu">
+          <div class="mb-1.5 h-1 w-6 overflow-hidden rounded-full bg-ln transition-[width] group-focus-within:w-full group-hover:w-full">
+            <i class="block h-full bg-pk" style={{ width: `${(props.done.length / props.w.steps.length) * 100}%` }} />
+          </div>
+          <span class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            Written by {props.w.model}. {props.w.refs.dropped ? `${props.w.refs.dropped} line reference(s) pointed outside the diff and were dropped.` : "Every line reference checked against the diff."}
+          </span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function StepBar(props: { step: StepDraft; index: number; count: number; done: boolean; onGo: (i: number) => void; onDone: () => void }) {
+  const k = () => KIND[props.step.kind];
+  const nav = "grid size-[30px] shrink-0 place-items-center rounded-full text-[20px] text-tx shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov disabled:opacity-35";
+  return (
+    <div class="flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-ln px-4 py-2 sm:px-5">
+      <button class={nav} title="Previous step (k)" disabled={props.index === 0} onClick={() => props.onGo(props.index - 1)}>
+        <Icon name="keyboard_arrow_up" />
+      </button>
+      <button class={nav} title="Next step (j)" disabled={props.index === props.count - 1} onClick={() => props.onGo(props.index + 1)}>
+        <Icon name="keyboard_arrow_down" />
+      </button>
+      <span class="mr-1 font-mono text-xs text-mu max-sm:hidden">
+        {props.index + 1}/{props.count}
+      </span>
+      <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-[3px] text-xs font-semibold text-ink max-sm:hidden" style={{ background: k().color }}>
+        <span class="grid size-[18px] place-items-center rounded-full bg-ink/15 text-[12px]">
+          <Icon name={k().icon} />
+        </span>
+        {k().label}
+      </span>
+      <h2 class="m-0 min-w-0 truncate text-[15px] font-semibold">{props.step.title}</h2>
+      <span class="flex-1" />
+      <button
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pr-3 pl-1.5 text-xs font-semibold"
+        classList={{ "bg-pkbg text-pkink": props.done, "text-tx shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-pkbg": !props.done }}
+        title="Mark reviewed (r)"
+        onClick={props.onDone}
+      >
+        <Icon name={props.done ? "check_circle-fill" : "radio_button_unchecked"} class="text-[16px] text-pkink" />
+        {props.done ? "Reviewed" : "Mark reviewed"}
+      </button>
+    </div>
+  );
+}
+
+/* ---------- the view ---------- */
+
+function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l: Lit) => void }) {
+  const views = (): View[] =>
+    (["pseudo", "sequence", "states", "example"] as View[]).filter((v) => v === "pseudo" || props.step[v] !== null);
+  const [picked, setPicked] = createSignal<Record<number, View>>({});
+  const view = () => {
+    const p = picked()[props.index];
+    if (p && views().includes(p)) return p;
+    // Money reads best as numbers, a flow as its sequence, statuses as their diagram.
+    const k = props.step.kind;
+    const pref: View[] = k === "money" ? ["example", "sequence"] : k === "states" ? ["states"] : k === "flow" ? ["sequence"] : [];
+    return pref.find((v) => views().includes(v)) ?? "pseudo";
+  };
+  /** Hover lights a view element's lines; click pins them (click again to unpin). */
+  const link = (id: string, refs: LineRef[]) => ({
+    onMouseEnter: () => !props.lit.pin && props.setLit({ refs, pin: null }),
+    onMouseLeave: () => !props.lit.pin && props.setLit({ refs: [], pin: null }),
+    onFocus: () => !props.lit.pin && props.setLit({ refs, pin: null }),
+    onClick: () => props.setLit(props.lit.pin === id ? { refs: [], pin: null } : { refs, pin: id }),
+    "data-on": props.lit.pin === id ? "" : undefined,
+  });
+  return (
+    <section class="min-h-0 min-w-0 bg-(--side-solid) xl:overflow-y-auto" aria-label={VIEW_NAME[view()]}>
+      <div class="sticky top-0 z-10 flex min-h-[46px] flex-wrap items-center gap-2 border-b border-ln bg-(--side-solid) px-4 py-1.5">
+        <Show when={views().length > 1} fallback={<span class="text-xs font-semibold tracking-[.05em] text-mu uppercase">Pseudocode</span>}>
+          <div class="inline-flex gap-1 rounded-full p-[3px] shadow-[inset_0_0_0_1px_var(--color-ln)]" role="tablist">
+            <For each={views()}>
+              {(v) => (
+                <button
+                  role="tab"
+                  aria-selected={view() === v}
+                  class="rounded-full px-3 py-[3px] text-[12.5px] font-semibold"
+                  classList={{ "bg-pk text-ink": view() === v, "text-mu hover:text-tx": view() !== v }}
+                  onClick={() => {
+                    setPicked({ ...picked(), [props.index]: v });
+                    // The pinned lines belonged to the view being left.
+                    props.setLit({ refs: [], pin: null });
+                  }}
+                >
+                  {VIEW_NAME[v]}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+        <span class="ml-auto text-xs text-mu max-md:hidden">Hover to light the code · click to pin</span>
+      </div>
+      <div class="px-[18px] pt-3.5 pb-1">
+        <div class="text-[11px] font-semibold tracking-[.05em] text-mu uppercase">What it's for</div>
+        <p class="m-0 mt-0.5 max-w-[72ch] text-[14px] leading-relaxed">{props.step.purpose}</p>
+      </div>
+      <div class="overflow-x-auto p-4 pt-3">
+        <Switch>
+          <Match when={view() === "pseudo"}>
+            <Pseudo lines={props.step.pseudocode} link={link} />
+          </Match>
+          <Match when={view() === "sequence" && props.step.sequence}>{(d) => <Sequence d={d()} link={link} />}</Match>
+          <Match when={view() === "states" && props.step.states}>{(d) => <States d={d()} link={link} />}</Match>
+          <Match when={view() === "example" && props.step.example}>{(d) => <Example d={d()} link={link} />}</Match>
+        </Switch>
+      </div>
+    </section>
+  );
+}
+
+type Link = (id: string, refs: LineRef[]) => Record<string, unknown>;
+
+/** `**word**` in model text, as bold. */
+function rich(text: string): JSX.Element {
+  return text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <b class="font-semibold">{part}</b> : part));
+}
+
+function Pseudo(props: { lines: PseudoLine[]; link: Link }) {
+  const s = useStore();
+  const askLine = (l: PseudoLine) => {
+    const r = l.refs[0];
+    if (!r) return;
+    const file = s.files().find((f) => f.file === r.file);
+    const text = (file?.lines ?? []).filter((x) => x.newNo !== null && x.newNo >= r.start && x.newNo <= r.end && x.kind !== "del").map((x) => x.text).join("\n");
+    s.askAbout({ kind: "lines", file: r.file, side: "new", start: r.start, end: r.end, text });
+  };
+  return (
+    <div class="flex flex-col gap-px">
+      <For each={props.lines}>
+        {(l, i) => (
+          <div
+            role={l.refs.length ? "button" : undefined}
+            tabIndex={l.refs.length ? 0 : undefined}
+            class="group/pl relative flex items-baseline gap-2.5 rounded-lg py-[5px] pr-2 text-[14.5px] leading-snug"
+            classList={{
+              "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg data-[on]:shadow-[inset_2px_0_0_var(--color-pk)]": l.refs.length > 0,
+              "text-deviation": l.refs.length === 0,
+            }}
+            style={{ "padding-left": `${10 + l.indent * 24}px` }}
+            {...(l.refs.length ? props.link(`pl${i()}`, l.refs) : {})}
+          >
+            <span class="min-w-0 flex-1">{rich(l.text)}</span>
+            <Show when={l.refs.length}>
+              <span class="shrink-0 font-mono text-[11px] whitespace-nowrap text-mu">{refLabel(l.refs)}</span>
+              <button
+                class="grid size-5 shrink-0 place-items-center self-center rounded-full bg-tx text-[12px] text-bg opacity-0 group-hover/pl:opacity-100 focus-visible:opacity-100"
+                title="Ask about these lines"
+                aria-label="Ask about these lines"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  askLine(l);
+                }}
+              >
+                <Icon name="forum" />
+              </button>
+            </Show>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+const textW = (t: string, size: number) => t.length * size * 0.56;
+
+/** Greedy word wrap by estimated width; at most `max` lines, the last one cut with an ellipsis. */
+function wrap(text: string, width: number, size: number, max = 3): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && textW(next, size) > width) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  if (lines.length > max) return [...lines.slice(0, max - 1), `${lines.slice(max - 1).join(" ").slice(0, Math.max(4, Math.floor(width / (size * 0.56)) - 1))}…`];
+  return lines;
+}
+
+/** Width of the element's parent, kept current: diagrams fit the pane they're in. */
+function useParentWidth(fallback: number) {
+  const [w, setW] = createSignal(fallback);
+  let el: Element | undefined;
+  const ref = (e: Element) => (el = e);
+  onMount(() => {
+    const parent = el?.parentElement;
+    if (!parent) return;
+    const ro = new ResizeObserver(([entry]) => entry && setW(entry.contentRect.width));
+    ro.observe(parent);
+    onCleanup(() => ro.disconnect());
+  });
+  return [w, ref] as const;
+}
+
+/**
+ * A sequence diagram, drawn from the model's messages; each arrow links to its lines. Columns fit
+ * the pane where they can and labels wrap to their arrow; branch labels band the messages on one path.
+ */
+function Sequence(props: { d: SequenceDiagram; link: Link }) {
+  const [paneW, ref] = useParentWidth(700);
+  const layout = createMemo(() => {
+    const parts = props.d.participants;
+    const n = Math.max(1, parts.length - 1);
+    const pad = Math.max(64, textW(parts[0] ?? "", 13) / 2 + 22, textW(parts.at(-1) ?? "", 13) / 2 + 22);
+    const span = (m: SequenceDiagram["messages"][number]) => Math.max(1, Math.abs(parts.indexOf(m.to) - parts.indexOf(m.from)));
+    const ideal = Math.max(140, ...parts.map((p) => textW(p, 13) + 36), ...props.d.messages.filter((m) => m.from !== m.to).map((m) => (textW(m.label, 12) + 64) / span(m)));
+    const colW = Math.max(118, Math.min(ideal, 300, (paneW() - pad * 2) / n));
+    const W = pad * 2 + colW * n;
+    const x = (name: string) => {
+      const i = parts.indexOf(name);
+      return i < 0 ? null : pad + i * colW;
+    };
+    let y = 64;
+    let branch: string | null = null;
+    let num = 0;
+    const items: JSX.Element[] = [];
+    props.d.messages.forEach((m, mi) => {
+      const x1 = x(m.from);
+      const x2 = x(m.to);
+      if (x1 === null || x2 === null) return;
+      if (m.branch !== branch) {
+        branch = m.branch;
+        y += 6;
+        if (branch) {
+          items.push(
+            <g class="seq-alt">
+              <rect x={6} y={y} width={W - 12} height={20} rx={10} />
+              <text x={18} y={y + 14}>{branch.toUpperCase()}</text>
+            </g>,
+          );
+          y += 30;
+        }
+      }
+      const n = ++num;
+      const link = props.link(`seq${mi}`, m.refs);
+      if (x1 === x2) {
+        const room = Math.max(120, W - x1 - 56);
+        const label = wrap(m.label, room, 12, 2);
+        const note = m.note ? wrap(m.note, room, 11, 2) : [];
+        const lines = [...label.map((t) => ({ t, mut: false })), ...note.map((t) => ({ t, mut: true }))];
+        items.push(
+          <g class="seq-msg" tabIndex={0} {...link}>
+            <path class="hit" d={`M${x1} ${y} h36 v20 h-36`} />
+            <path d={`M${x1} ${y} h36 v20 h-28`} />
+            <path class="arrow" d={`M${x1} ${y + 20} l9 -4.5 v9 z`} />
+            <circle class="num" cx={x1 - 14} cy={y + 8} r={8} />
+            <text class="numt" text-anchor="middle" x={x1 - 14} y={y + 11.5}>{n}</text>
+            <For each={lines}>{(l, i) => <text class={l.mut ? "mut" : undefined} x={x1 + 46} y={y + 9 + i() * 14}>{l.t}</text>}</For>
+          </g>,
+        );
+        y += Math.max(36, lines.length * 14 + 14) + 10;
+        return;
+      }
+      const dir = x2 > x1 ? 1 : -1;
+      const room = Math.abs(x2 - x1) - 44;
+      const label = wrap(m.label, room, 12);
+      const note = m.note ? wrap(m.note, room, 11, 2) : [];
+      const lines = [...label.map((t) => ({ t, mut: false })), ...note.map((t) => ({ t, mut: true }))];
+      // Text sits above the arrow, centred on the part after its step number.
+      const ly = y + lines.length * 14 + 4;
+      const mid = (x1 + dir * 26 + x2) / 2;
+      items.push(
+        <g class={`seq-msg${m.reply ? " reply" : ""}`} tabIndex={0} {...link}>
+          <line class="hit" x1={x1} y1={ly} x2={x2} y2={ly} />
+          <line x1={x1} y1={ly} x2={x2 - dir * 8} y2={ly} />
+          <path class="arrow" d={`M${x2} ${ly} l${-dir * 9} -4.5 v9 z`} />
+          <circle class="num" cx={x1 + dir * 14} cy={ly - 11} r={8} />
+          <text class="numt" text-anchor="middle" x={x1 + dir * 14} y={ly - 7.5}>{n}</text>
+          <For each={lines}>{(l, i) => <text class={l.mut ? "mut" : undefined} text-anchor="middle" x={mid} y={y + 8 + i() * 14}>{l.t}</text>}</For>
+        </g>,
+      );
+      y = ly + 22;
+    });
+    return { W, H: y + 4, items, parts, x, top: 44 };
+  });
+  return (
+    <figure class="m-0" ref={ref}>
+      <svg class="walk-diag" width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Sequence diagram">
+        <For each={layout().parts}>
+          {(p) => {
+            const px = () => layout().x(p)!;
+            const w = Math.max(92, textW(p, 13) + 28);
+            return (
+              <>
+                <line class="life" x1={px()} y1={layout().top} x2={px()} y2={layout().H - 2} />
+                <g class="head">
+                  <rect x={px() - w / 2} y={6} width={w} height={32} rx={16} />
+                  <text text-anchor="middle" x={px()} y={27}>{p}</text>
+                </g>
+              </>
+            );
+          }}
+        </For>
+        {layout().items}
+      </svg>
+      <figcaption class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mu">
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[1.5px] border-tx" />call</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[1.5px] border-dashed border-mu" />reply</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/**
+ * A state diagram, left to right: each state's column is its longest path from the first state,
+ * so pending → processing → succeeded reads as a line even when pending can also jump straight to
+ * succeeded. Money-moving transitions are green; ones the code lacks are dashed. A state kept as it
+ * is gets a loop above it.
+ */
+function States(props: { d: StateDiagram; link: Link }) {
+  const layout = createMemo(() => {
+    const d = props.d;
+    const names = [...d.states];
+    for (const t of d.transitions) for (const n of [t.from, t.to]) if (!names.includes(n)) names.push(n);
+    const order = new Map(names.map((n, i) => [n, i]));
+    const rank = new Map<string, number>(names.map((n) => [n, 0]));
+    // Longest path, by relaxing edges that go forward in the listed order (so a cycle can't grow forever).
+    for (let i = 0; i < names.length; i++) {
+      for (const t of d.transitions) {
+        if (t.from === t.to || order.get(t.to)! < order.get(t.from)!) continue;
+        rank.set(t.to, Math.max(rank.get(t.to)!, rank.get(t.from)! + 1));
+      }
+    }
+    const cols = new Map<number, string[]>();
+    for (const n of names) cols.set(rank.get(n)!, [...(cols.get(rank.get(n)!) ?? []), n]);
+    const nw = Math.max(108, ...names.map((n) => textW(n, 12.5) + 30));
+    const nh = 36;
+    const labelW = Math.max(110, ...d.transitions.filter((t) => t.from !== t.to).map((t) => Math.min(190, textW(t.label, 11.5) + 16)));
+    const colW = nw + labelW;
+    const rowH = 104;
+    const loops = new Set(d.transitions.filter((t) => t.from === t.to).map((t) => t.from));
+    const tallest = Math.max(1, ...[...cols.values()].map((c) => c.length));
+    const top = loops.size ? 74 : 30;
+    const H = top + tallest * rowH + 10;
+    const pos = new Map<string, [number, number]>();
+    for (const [r, col] of cols) col.forEach((n, i) => pos.set(n, [40 + nw / 2 + r * colW, top + rowH / 2 + (i + (tallest - col.length) / 2) * rowH]));
+    // Room for the loop labels above the last column too.
+    const loopRight = Math.max(0, ...d.transitions.filter((t) => t.from === t.to).map((t) => pos.get(t.from)![0] + Math.min(nw + labelW - 30, textW(t.label, 11.5)) / 2 + 12));
+    const W = Math.max(40 + nw + Math.max(0, ...rank.values()) * colW + 40, loopRight);
+    /** Where an arrow that skips column `c` should cross it: the middle of the gap between its states nearest to `y`. */
+    const gapAt = (c: number, y: number) => {
+      const ys = (cols.get(c) ?? []).map((n) => pos.get(n)![1]).sort((a, b) => a - b);
+      const edges = [top - rowH / 2 + nh, ...ys.flatMap((v) => [v - nh / 2 - 8, v + nh / 2 + 8]), H + rowH / 2 - nh];
+      let best = y;
+      let bestD = Infinity;
+      for (let i = 0; i < edges.length; i += 2) {
+        const lo = edges[i]!;
+        const hi = edges[i + 1]!;
+        if (hi <= lo) continue;
+        const mid = (lo + hi) / 2;
+        const free = y > lo && y < hi;
+        const dist = free ? 0 : Math.abs(mid - y);
+        if (dist < bestD) [bestD, best] = [dist, free ? y : mid];
+      }
+      return best;
+    };
+    const first = names[0];
+    const unbuilt = new Set(names.filter((n) => n !== first && !d.transitions.some((t) => t.to === n && t.built) && !d.transitions.some((t) => t.from === n && t.from !== t.to && t.built)));
+    const clip = (cx: number, cy: number, tx: number, ty: number) => {
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const k = Math.min(Math.abs((nw / 2 + 4) / (dx || 1e-9)), Math.abs((nh / 2 + 4) / (dy || 1e-9)));
+      return [cx + dx * k, cy + dy * k] as const;
+    };
+    const seen = new Map<string, number>();
+    const edges = d.transitions.map((t, ti) => {
+      const [ax, ay] = pos.get(t.from)!;
+      const [bx, by] = pos.get(t.to)!;
+      const cls = `st-edge${t.movesMoney ? " money" : ""}${t.built ? "" : " missing"}`;
+      const marker = `url(#st-${t.built ? (t.movesMoney ? "g" : "a") : "m"})`;
+      if (t.from === t.to) {
+        const p = `M${ax - 20} ${ay - nh / 2} C ${ax - 34} ${ay - nh / 2 - 40}, ${ax + 34} ${ay - nh / 2 - 40}, ${ax + 20} ${ay - nh / 2 - 2}`;
+        return { ti, cls, marker, p, lx: ax, ly: ay - nh / 2 - 38, label: wrap(t.label, nw + labelW - 30, 11.5, 2), refs: t.refs, built: t.built };
+      }
+      // A second edge between the same two states, either way round, bends away from the first.
+      const pair = [t.from, t.to].sort().join("→");
+      const nth = seen.get(pair) ?? 0;
+      seen.set(pair, nth + 1);
+      const back = rank.get(t.to)! <= rank.get(t.from)! && ay === by;
+      const bend = nth ? 46 * (nth % 2 ? 1 : -1) * Math.ceil(nth / 2) : back ? 56 : 0;
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2;
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      let cx = mx + (-(by - ay) / len) * bend;
+      let cy = my + ((bx - ax) / len) * bend;
+      // An arrow that skips a column passes through the gap between that column's states.
+      const ra = rank.get(t.from)!;
+      const rb = rank.get(t.to)!;
+      if (!nth && Math.abs(rb - ra) > 1) {
+        const c = Math.min(ra, rb) + 1;
+        const px = 40 + nw / 2 + c * colW;
+        const lineY = ay + ((by - ay) * (px - ax)) / (bx - ax || 1);
+        const gy = gapAt(c, lineY);
+        if (gy !== lineY) {
+          // The quadratic's control point that makes the curve pass through (px, gy) at its middle.
+          cx = 2 * px - mx;
+          cy = 2 * gy - my;
+        }
+      }
+      const curved = cx !== mx || cy !== my;
+      const [sx, sy] = clip(ax, ay, cx, cy);
+      const [ex, ey] = clip(bx, by, cx, cy);
+      const p = curved ? `M${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}` : `M${sx} ${sy} L ${ex} ${ey}`;
+      const lx = curved ? (sx + 2 * cx + ex) / 4 : (sx + ex) / 2;
+      const ly = curved ? (sy + 2 * cy + ey) / 4 : (sy + ey) / 2;
+      return { ti, cls, marker, p, lx, ly: ly - 4, label: wrap(t.label, labelW - 12, 11.5, 2), refs: t.refs, built: t.built };
+    });
+    return { W, H, nw, nh, pos, edges, names, unbuilt, final: new Set(d.final) };
+  });
+  const mk = (id: string, color: string) => (
+    <marker id={id} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" style={{ fill: color }} />
+    </marker>
+  );
+  return (
+    <figure class="m-0">
+      <svg class="walk-diag" width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Status diagram">
+        <defs>
+          {mk("st-a", "var(--color-mu)")}
+          {mk("st-g", "var(--color-addt)")}
+          {mk("st-m", "var(--color-deviation)")}
+        </defs>
+        <For each={layout().edges}>
+          {(e) => {
+            const w = Math.max(...e.label.map((l) => textW(l, 11.5))) + 12;
+            const h = e.label.length * 13 + (e.built ? 4 : 17);
+            return (
+              <g class={e.cls} tabIndex={e.refs.length ? 0 : undefined} {...(e.refs.length ? props.link(`st${e.ti}`, e.refs) : {})}>
+                <path class="hit" d={e.p} />
+                <path class="l" d={e.p} marker-end={e.marker} />
+                <rect class="lab-bg" x={e.lx - w / 2} y={e.ly - h / 2 - 2} width={w} height={h} rx={7} />
+                <For each={e.label}>
+                  {(l, i) => (
+                    <text class="lab" text-anchor="middle" x={e.lx} y={e.ly - h / 2 + 9 + i() * 13}>
+                      {l}
+                    </text>
+                  )}
+                </For>
+                <Show when={!e.built}>
+                  <text class="mut" text-anchor="middle" x={e.lx} y={e.ly + h / 2 - 5}>not built</text>
+                </Show>
+              </g>
+            );
+          }}
+        </For>
+        <For each={layout().names}>
+          {(n) => {
+            const [x, y] = layout().pos.get(n)!;
+            return (
+              <g class="st-node" classList={{ final: layout().final.has(n), missing: layout().unbuilt.has(n) }}>
+                <rect x={x - layout().nw / 2} y={y - layout().nh / 2} width={layout().nw} height={layout().nh} rx={layout().nh / 2} />
+                <text text-anchor="middle" x={x} y={y + 4.5}>{n}</text>
+              </g>
+            );
+          }}
+        </For>
+      </svg>
+      <figcaption class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mu">
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[1.5px] border-mu" />status change</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[2.5px] border-addt" />moves money</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[1.5px] border-dashed border-deviation" />expected, not built</span>
+        <span>Dark outline: final</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** `a → b` as a before and an after; anything else as written. */
+function Cell(props: { text: string; first: boolean }) {
+  const parts = () => props.text.split(/\s*→\s*/);
+  return (
+    <Show when={!props.first && parts().length === 2} fallback={<>{props.text}</>}>
+      <span class="whitespace-nowrap">
+        <span class="text-mu">{parts()[0]}</span> → <b class="font-semibold">{parts()[1]}</b>
+      </span>
+    </Show>
+  );
+}
+
+function Example(props: { d: ExampleTable; link: Link }) {
+  return (
+    <figure class="m-0">
+      <table class="w-full border-collapse text-[13.5px] tabular-nums">
+        <thead>
+          <tr>
+            <For each={props.d.columns}>{(c) => <th class="border-b border-ln px-2.5 pt-1 pb-2 text-left text-[11px] font-semibold tracking-[.05em] whitespace-nowrap text-mu uppercase">{c}</th>}</For>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.d.rows}>
+            {(r, i) => (
+              <tr
+                tabIndex={r.refs.length ? 0 : undefined}
+                class="border-b border-ln last:border-0"
+                classList={{ "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg": r.refs.length > 0 }}
+                {...(r.refs.length ? props.link(`ex${i()}`, r.refs) : {})}
+              >
+                <For each={r.cells}>
+                  {(c, ci) => (
+                    <td class="px-2.5 py-2 align-top" classList={{ "font-medium min-w-[160px]": ci() === 0, "font-mono text-[12.5px]": ci() > 0 && /\d/.test(c) }}>
+                      <Cell text={c} first={ci() === 0} />
+                    </td>
+                  )}
+                </For>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <Show when={props.d.note}>
+        <figcaption class="mt-3 max-w-[80ch] text-[12.5px] text-mu">{props.d.note}</figcaption>
+      </Show>
+    </figure>
+  );
+}
+
+/* ---------- the code ---------- */
+
+interface Block {
+  file: string;
+  start: number;
+  end: number;
+  rows: DiffLine[];
+}
+
+/** The step's lines as diff rows: each file's ranges merged when close, with the removed lines between them kept. */
+function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[] {
+  const byFile = new Map<string, LineRef[]>();
+  for (const r of step.refs) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
+  const out: Block[] = [];
+  for (const [file, refs] of byFile) {
+    const merged: { start: number; end: number }[] = [];
+    for (const r of [...refs].sort((a, b) => a.start - b.start)) {
+      const last = merged.at(-1);
+      if (last && r.start <= last.end + 4) last.end = Math.max(last.end, r.end);
+      else merged.push({ start: r.start, end: r.end });
+    }
+    const all = lines(file);
+    for (const m of merged) {
+      const from = all.findIndex((l) => l.newNo !== null && l.newNo >= m.start);
+      let to = -1;
+      all.forEach((l, i) => {
+        if (l.newNo !== null && l.newNo <= m.end) to = i;
+      });
+      if (from < 0 || to < from) continue;
+      out.push({ file, ...m, rows: all.slice(from, to + 1).filter((l) => l.kind !== "hunk") });
+    }
+  }
+  return out;
+}
+
+function CodePane(props: { step: StepDraft; lit: Lit }) {
+  const s = useStore();
+  let pane!: HTMLElement;
+  const blocks = createMemo(() => blocksFor(props.step, (f) => s.files().find((x) => x.file === f)?.lines ?? []));
+  const count = () => blocks().reduce((n, b) => n + b.rows.length, 0);
+  const isLit = (file: string, n: number | null) => n !== null && props.lit.refs.some((r) => r.file === file && n >= r.start && n <= r.end);
+  // A pinned view element scrolls its first line into view.
+  createEffect(
+    on(
+      () => props.lit.pin,
+      (pin) => {
+        const r = pin ? props.lit.refs[0] : null;
+        if (!r) return;
+        const row = pane.querySelector<HTMLElement>(`[data-line="${CSS.escape(`${r.file}:${r.start}`)}"]`);
+        if (!row) return;
+        const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (pane.scrollHeight > pane.clientHeight + 1 && getComputedStyle(pane).overflowY !== "visible") {
+          pane.scrollTo({ top: row.offsetTop - pane.clientHeight / 3, behavior: smooth ? "smooth" : "auto" });
+        } else row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+      },
+    ),
+  );
+  // A new step starts at the top of its code.
+  createEffect(on(() => props.step, () => pane && (pane.scrollTop = 0)));
+  return (
+    <section ref={pane} class="relative min-h-0 min-w-0 border-ln max-xl:border-t xl:overflow-y-auto xl:border-l" aria-label="Code">
+      <div class="sticky top-0 z-10 flex min-h-[46px] items-center gap-2 border-b border-ln bg-code px-4 text-xs text-mu">
+        <span class="font-semibold tracking-[.05em] uppercase">Code</span>
+        <span>{count()} lines</span>
+      </div>
+      <For each={blocks()} fallback={<p class="m-4 text-sm text-mu">This step's lines aren't in the diff any more.</p>}>
+        {(b) => {
+          const comment = commentPrefix(b.file);
+          const dir = b.file.slice(0, b.file.lastIndexOf("/") + 1);
+          return (
+            <div class="mx-3 mt-3 overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_var(--color-ln)] last:mb-4">
+              <div class="flex items-center gap-2 border-b border-ln bg-(--side-solid) px-3.5 py-2 font-mono text-[12.5px] text-mu">
+                <span class="min-w-0 truncate">
+                  {dir}
+                  <b class="font-semibold text-tx">{base(b.file)}</b>
+                </span>
+                <span class="ml-auto shrink-0 text-xs">
+                  {b.start}–{b.end}
+                </span>
+              </div>
+              <div class="overflow-x-auto py-1 font-mono text-[13px] leading-6 text-codetx">
+                <For each={b.rows}>
+                  {(l) => (
+                    <div
+                      class="relative grid w-max min-w-full grid-cols-[52px_18px_auto]"
+                      classList={{ "bg-add": l.kind === "add", "bg-del": l.kind === "del", "walk-lit": isLit(b.file, l.newNo) }}
+                      data-line={l.newNo !== null ? `${b.file}:${l.newNo}` : undefined}
+                    >
+                      <span class="pr-2.5 text-right text-mu select-none">{l.newNo ?? l.oldNo}</span>
+                      <span class="text-center select-none" classList={{ "text-addt": l.kind === "add", "text-delt": l.kind === "del" }}>
+                        {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
+                      </span>
+                      <code class="selectable pr-6 whitespace-pre" innerHTML={highlight(l.text, comment)} />
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          );
+        }}
+      </For>
+    </section>
+  );
+}
+
+/** The way in from the diff: the same PR, read as steps. */
+export function WalkthroughButton() {
+  const s = useStore();
+  return (
+    <button
+      class="inline-flex shrink-0 items-center gap-1.5 rounded-full py-1.5 pr-3 pl-2.5 text-sm font-semibold shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov"
+      title="Read this PR as a walkthrough: steps with pseudocode and diagrams beside the code"
+      onClick={() => s.go("walkthrough")}
+    >
+      <Icon name="route" class="text-[17px] text-pkink" />
+      Walkthrough
+    </button>
+  );
+}

@@ -4,6 +4,7 @@ import { Briefing } from "./Briefing";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
 import { Review } from "./Review";
+import { Walkthrough } from "./Walkthrough";
 import { createStore, StoreProvider, useStore } from "./store";
 import { SubmitDrawer } from "./Submit";
 import { Tooltip } from "./Tooltip";
@@ -23,6 +24,9 @@ export function App() {
         </Match>
         <Match when={store.screen() === "review"}>
           <Review />
+        </Match>
+        <Match when={store.screen() === "walkthrough"}>
+          <Walkthrough />
         </Match>
       </Switch>
       <SubmitDrawer />

@@ -1,5 +1,5 @@
 import { join, normalize, resolve } from "node:path";
-import { type Annotation, type BriefingFacts, ChatScope, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, MarksPatch, type Ping, type ReviewPayload, type SubmitResult } from "@changestack/schema";
+import { type Annotation, type BriefingFacts, ChatScope, type ClassifyStatus, type CodeRabbitComment, Draft, DraftScope, MarksPatch, type Ping, type ReviewPayload, type SubmitResult, type WalkthroughStatus } from "@changestack/schema";
 import { z } from "zod";
 import type { Chat } from "./chat";
 import { refreshCi } from "./facts";
@@ -32,6 +32,7 @@ export interface ReviewState {
   /** CodeRabbit's comments; filled in once the fetch at startup returns. */
   coderabbit: CodeRabbitComment[];
   chat: Chat;
+  walkthrough: WalkthroughStatus;
 }
 
 const DraftsPut = z.object({ drafts: z.array(Draft).max(1000) });
@@ -195,7 +196,13 @@ async function handleSubmit(req: Request, state: ReviewState): Promise<Response>
  * `retry` starts classification again after it failed; it returns false when there's nothing to retry.
  * `reload` shows the PR's newest head; it returns false when the head hasn't moved.
  */
-export function startServer(state: ReviewState, port: number, retry: () => boolean, reload: () => Promise<boolean>) {
+export function startServer(
+  state: ReviewState,
+  port: number,
+  retry: () => boolean,
+  reload: () => Promise<boolean>,
+  writeWalkthrough: () => boolean,
+) {
   let reloading: Promise<boolean> | null = null;
   const ciTries = { busy: false, at: Date.now() };
   const head = { latest: state.pr.headRefOid, busy: false, at: Date.now() };
@@ -255,6 +262,14 @@ export function startServer(state: ReviewState, port: number, retry: () => boole
       } catch (err) {
         return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });
       }
+    }
+    // GET → where the walkthrough stands · POST → write it (a model call), when it isn't written or being written.
+    if (url.pathname === "/api/walkthrough") {
+      if (req.method === "GET") return Response.json(state.walkthrough);
+      if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+      if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
+      if (!writeWalkthrough()) return Response.json({ error: `can't write a walkthrough while ${state.walkthrough.state}` }, { status: 409 });
+      return Response.json(state.walkthrough);
     }
     if (url.pathname === "/api/drafts" || url.pathname.startsWith("/api/drafts/")) return handleDrafts(req, url, state);
     if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) return handleChat(req, url, state);

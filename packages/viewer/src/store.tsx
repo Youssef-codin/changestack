@@ -32,7 +32,7 @@ export interface Composer {
   replyTo: string | null;
 }
 
-export type Screen = "briefing" | "review";
+export type Screen = "briefing" | "review" | "walkthrough";
 export type GroupBy = "tier" | "feature";
 
 /** Where to scroll once the Review screen is showing. */
@@ -63,7 +63,7 @@ async function fetchReview(): Promise<ReviewPayload> {
   return res.json();
 }
 
-const screenFromHash = (): Screen => (location.hash === "#review" ? "review" : "briefing");
+const screenFromHash = (): Screen => (location.hash === "#review" ? "review" : location.hash === "#walkthrough" ? "walkthrough" : "briefing");
 
 export function createStore() {
   const [error, setError] = createSignal<string | null>(null);
@@ -435,7 +435,7 @@ export function createStore() {
       }
       setJump(target);
     }
-    if (screen() !== s) history.pushState(null, "", s === "review" ? "#review" : "#");
+    if (screen() !== s) history.pushState(null, "", s === "briefing" ? "#" : `#${s}`);
     setScreenRaw(s);
   };
   const goFlag = (f: FlagItem) => {

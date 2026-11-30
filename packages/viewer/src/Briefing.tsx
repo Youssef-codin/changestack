@@ -517,6 +517,19 @@ function ResumeButton() {
           <Icon name={target() ? "arrow_forward" : "check"} />
         </span>
       </button>
+      <button
+        class="mt-2.5 flex w-full items-center justify-between gap-4 rounded-3xl py-3 pr-[18px] pl-6 text-left font-semibold shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov disabled:opacity-60"
+        disabled={s.files().length === 0}
+        onClick={() => s.go("walkthrough")}
+      >
+        <span>
+          Read as a walkthrough
+          <small class="block text-[13px] font-normal text-mu">steps with pseudocode and diagrams beside the code</small>
+        </span>
+        <span class="grid size-9 place-items-center rounded-full bg-pkbg text-[19px] text-pkink">
+          <Icon name="route" />
+        </span>
+      </button>
     </>
   );
 }

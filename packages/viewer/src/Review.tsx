@@ -1,5 +1,6 @@
 import type { Draft } from "@changestack/schema";
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { WalkthroughButton } from "./Walkthrough";
 import { AskButton, CHAT_W, ChatPanel, linesToAsk, selectedLines } from "./Chat";
 import { type DiffLine } from "./diff";
 import { type DisplayRow, displayRows, outermost } from "./folds";
@@ -269,6 +270,7 @@ export function Review() {
           <>
             <VerdictChip />
             <ProgressRing />
+            <WalkthroughButton />
             <AskButton />
           </>
         }

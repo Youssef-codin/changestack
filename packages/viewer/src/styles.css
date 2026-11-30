@@ -454,3 +454,149 @@ details.fold:not([open])::details-content {
 .cs-def-hover {
   cursor: pointer;
 }
+
+/* ---------- Walkthrough (Walkthrough.tsx): lit code lines and the diagrams ---------- */
+.walk-lit {
+  background: color-mix(in srgb, var(--color-pk) 20%, var(--color-code)) !important;
+}
+.walk-lit::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 3px;
+  background: var(--color-pk);
+}
+.walk-lit > span:first-child {
+  color: var(--color-pkink);
+  font-weight: 600;
+}
+/* Drawn at their own size; the view scrolls sideways when one is wider than the pane. */
+.walk-diag {
+  display: block;
+  max-width: none;
+}
+.walk-diag text {
+  fill: var(--color-tx);
+  font: 12px var(--font-sans);
+}
+.walk-diag .mut {
+  fill: var(--color-mu);
+  font-size: 11px;
+}
+.walk-diag .life {
+  stroke: var(--color-tline);
+  stroke-dasharray: 3 4;
+}
+.walk-diag .head rect {
+  fill: var(--color-sf);
+  stroke: var(--color-ln);
+}
+.walk-diag .head text {
+  font-weight: 600;
+}
+.walk-diag .seq-alt rect {
+  fill: var(--color-hov);
+}
+.walk-diag .seq-alt text {
+  fill: var(--color-mu);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+.walk-diag .seq-msg,
+.walk-diag .st-edge {
+  cursor: pointer;
+  outline: none;
+}
+.walk-diag .seq-msg line,
+.walk-diag .seq-msg path {
+  stroke: var(--color-tx);
+  stroke-width: 1.4;
+  fill: none;
+}
+.walk-diag .seq-msg.reply line:not(.hit) {
+  stroke: var(--color-mu);
+  stroke-dasharray: 5 4;
+}
+.walk-diag .hit {
+  stroke: transparent !important;
+  stroke-width: 22 !important;
+  fill: none;
+}
+.walk-diag .seq-msg .arrow {
+  fill: var(--color-tx);
+  stroke: none;
+}
+.walk-diag .seq-msg.reply .arrow {
+  fill: var(--color-mu);
+}
+.walk-diag .seq-msg .num {
+  fill: var(--color-sf);
+  stroke: var(--color-ln);
+  stroke-width: 1;
+}
+.walk-diag .seq-msg .numt {
+  font: 600 10px var(--font-mono);
+  fill: var(--color-mu);
+}
+.walk-diag .seq-msg:is(:hover, :focus-visible, [data-on]) :is(line, path):not(.hit, .arrow) {
+  stroke: var(--color-pk);
+}
+.walk-diag .seq-msg:is(:hover, :focus-visible, [data-on]) .arrow,
+.walk-diag .seq-msg:is(:hover, :focus-visible, [data-on]) .num {
+  fill: var(--color-pk);
+  stroke: var(--color-pk);
+}
+.walk-diag .seq-msg:is(:hover, :focus-visible, [data-on]) .numt {
+  fill: var(--color-ink);
+}
+.walk-diag .st-node rect {
+  fill: var(--color-sf);
+  stroke: var(--color-tline);
+  stroke-width: 1.5;
+}
+.walk-diag .st-node.final rect {
+  stroke: var(--color-tx);
+  stroke-width: 2.2;
+}
+.walk-diag .st-node.missing rect {
+  stroke: var(--color-deviation);
+  stroke-dasharray: 5 4;
+}
+.walk-diag .st-node text {
+  font: 600 12.5px var(--font-mono);
+}
+.walk-diag .st-node.missing text {
+  fill: var(--color-deviation);
+}
+.walk-diag .st-edge .l {
+  stroke: var(--color-mu);
+  stroke-width: 1.4;
+  fill: none;
+}
+.walk-diag .st-edge.money .l {
+  stroke: var(--color-addt);
+  stroke-width: 2.2;
+}
+.walk-diag .st-edge.money .lab {
+  fill: var(--color-addt);
+  font-weight: 600;
+}
+.walk-diag .st-edge.missing .l {
+  stroke: var(--color-deviation);
+  stroke-dasharray: 6 5;
+}
+.walk-diag .st-edge.missing .lab {
+  fill: var(--color-deviation);
+  font-weight: 600;
+}
+.walk-diag .st-edge .lab {
+  font-size: 11.5px;
+}
+.walk-diag .st-edge .lab-bg {
+  fill: var(--side-solid);
+}
+.walk-diag .st-edge:is(:hover, :focus-visible, [data-on]) .l {
+  stroke: var(--color-pk);
+}

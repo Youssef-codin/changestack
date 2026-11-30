@@ -73,6 +73,7 @@ async function openPr(args: string[]): Promise<void> {
   const classifying = (files: number): ClassifyStatus => ({ state: "classifying", startedAt: new Date().toISOString(), files, model: configuredModel(harness), detail: "Starting…" });
   let files: FileDiff[] = [];
   let hash = "";
+  let walkHash = "";
   /** Bumped on every load, so work started for an older head can't write over a newer one. */
   let gen = 0;
 
@@ -119,18 +120,22 @@ async function openPr(args: string[]): Promise<void> {
     const nextFiles = splitDiff(diff);
     const nextHash = diffHash(diff);
     const cached = refresh ? null : loadCached(root, next.number, nextHash);
+    const nextWalkHash = walkthroughHash(diff);
+    const walk = refresh ? null : loadWalkthrough(root, next.number, nextWalkHash);
     console.error(`changestack: ${describePr(next)}`);
     console.error(`changestack: ${next.url} @ ${next.headRefOid.slice(0, 7)}, ${nextFiles.length} file(s) changed`);
     const comments = await coderabbit;
     if (mine !== gen) return;
     files = nextFiles;
     hash = nextHash;
+    walkHash = nextWalkHash;
     Object.assign(state, {
       pr: next,
       diff,
       annotation: cached,
       facts: null,
       coderabbit: comments,
+      walkthrough: walk ? { state: "ready", walkthrough: walk } : { state: "idle", model: walkthroughModel() },
       status: cached ? { state: "ready", cached: true } : files.length === 0 ? { state: "error", message: "This PR has no file changes to classify." } : classifying(files.length),
     } satisfies Partial<ReviewState>);
     if (comments.length) console.error(`changestack: ${comments.length} CodeRabbit comment(s)`);
@@ -150,6 +155,7 @@ async function openPr(args: string[]): Promise<void> {
     annotation: null,
     facts: null,
     coderabbit: [],
+    walkthrough: { state: "idle", model: walkthroughModel() },
     status: { state: "error", message: "Loading…" },
   };
   // Getters, so the Ask panel follows a reload to the PR's newer head.
@@ -185,7 +191,31 @@ async function openPr(args: string[]): Promise<void> {
     return true;
   };
 
-  const server = startServer(state, port, retry, reload);
+  // Write the walkthrough when the viewer asks for it: never on its own, since it is a model call.
+  const writeWalkthrough = () => {
+    const w = state.walkthrough.state;
+    if (w === "writing" || w === "ready" || files.length === 0) return false;
+    const mine = gen;
+    const model = walkthroughModel();
+    state.walkthrough = { state: "writing", model, startedAt: new Date().toISOString() };
+    console.error(`changestack: writing the walkthrough with ${model}`);
+    makeWalkthrough({ root, pr: state.pr, files, hash: walkHash })
+      .then((walkthrough) => {
+        if (mine !== gen) return;
+        state.walkthrough = { state: "ready", walkthrough };
+        const r = walkthrough.refs;
+        console.error(`changestack: walkthrough has ${walkthrough.steps.length} step(s); line refs ${r.exact}/${r.total} exact, ${r.clamped} clamped, ${r.dropped} dropped`);
+      })
+      .catch((err) => {
+        if (mine !== gen) return;
+        const message = err instanceof Error ? err.message : String(err);
+        state.walkthrough = { state: "error", model, message };
+        console.error(`changestack: walkthrough failed: ${message}`);
+      });
+    return true;
+  };
+
+  const server = startServer(state, port, retry, reload, writeWalkthrough);
   const url = `http://${server.hostname}:${server.port}`;
   console.error(`changestack: open ${url}  (Ctrl+C to stop)`);
   if (!args.includes("--no-open")) openBrowser(url);

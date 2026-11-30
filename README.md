@@ -22,7 +22,7 @@ The review opens in your browser. Then:
 
 Nothing is posted until you click Submit and confirm. Reviews only comment; they never approve or request changes.
 
-Options: `--port <n>` (default 4317), `--no-open`, `--refresh` (classify again even if cached), `--diff` (print the PR's diff and exit), `--walkthrough` (print the PR's walkthrough as JSON and exit; experimental, see below).
+Options: `--port <n>` (default 4317), `--no-open`, `--refresh` (classify again even if cached), `--diff` (print the PR's diff and exit), `--walkthrough` (print the PR's walkthrough as JSON and exit).
 
 ## Requirements
 
@@ -60,7 +60,9 @@ If [CodeRabbit](https://coderabbit.ai) has reviewed the PR, its comments show in
 
 ### Walkthrough (experimental)
 
-`changestack <pr> --walkthrough` writes the PR as 3 to 8 steps, one per behaviour a reviewer has to sign off (a contract, a flow across services, access, status changes, money, data), and prints them as JSON. Each step has what it's for, the lines to read, pseudocode where every line cites the lines it translates, and, where they fit, a sequence diagram, a state diagram or a table of example numbers. Unlike classification, the model gets the whole diff, with each line numbered, plus the session transcript. Every cited range is checked against the diff: kept if it lies in a hunk, clamped if it runs past one, dropped otherwise; the counts go to stderr. Walkthroughs are cached in `.git/changestack/walkthroughs/` by diff hash. The viewer doesn't show them yet.
+**Read as a walkthrough** on the Briefing (or **Walkthrough** in the Review top bar) shows the PR as 3 to 8 steps, one per behaviour a reviewer has to sign off: a contract, a flow across services, access, status changes, money, data. Each step says what it's for and shows a view beside the exact lines it describes: pseudocode where every line cites the lines it translates, and where they fit a sequence diagram (with a band per branch), a state diagram (transitions that move money in green, ones the code lacks dashed) or a table of example numbers. Hover anything in the view to light its lines in the code; click to pin them. The steps sit in a rail of numbered dots that opens on hover; `j`/`k` move between steps, `r` marks one reviewed, and the chat button on a pseudocode line asks about just its lines.
+
+It's written only when you ask, since it's one model call (Haiku by default, about a minute). The model gets the whole diff with each line numbered, plus the session transcript. Every cited range is checked against the diff: kept if it lies in a hunk, clamped if it runs past one, dropped otherwise. Walkthroughs are cached in `.git/changestack/walkthroughs/` by diff hash. `changestack <pr> --walkthrough` prints one as JSON, with the citation counts on stderr.
 
 ### Configuration
 
