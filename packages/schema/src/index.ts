@@ -385,7 +385,7 @@ export const StepDraft = z.object({
   purpose: z.string().describe("What this piece is supposed to do, in plain words, 1 to 3 sentences"),
   refs: z.array(LineRef).describe("All the lines a reviewer needs to read for this step"),
   pseudocode: z.array(PseudoLine),
-  sequence: SequenceDiagram.nullable(),
+  sequence: SequenceDiagram.nullable().describe("A flow between actors; required for a money step that writes, showing begin, each write and commit"),
   states: StateDiagram.nullable(),
   example: ExampleTable.nullable(),
 });

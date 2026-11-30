@@ -15,7 +15,7 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "2";
+const PROMPT_VERSION = "3";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -37,10 +37,10 @@ For each step:
 - purpose: what the piece is supposed to do, in plain words a product person would understand. 1 to 3 sentences. If the session or the code shows a known gap (something asked for but not built), say so in one clause.
 - refs: every line the reviewer should read for this step.
 - pseudocode: always. Translate the code, branch by branch, in order. One line per decision or effect; keep "if …", "otherwise …", "in one transaction:" structure with indent. Each line at most ~15 words. Don't add behaviour the code doesn't have and don't skip a branch that changes the outcome (errors that only wrap and return can be skipped). Each line cites exactly the lines it describes.
-- sequence: only for a flow where 2 or more actors talk (the caller, this service, the database, an external API). At most 14 messages, in order. Use reply for responses. Show every branch the pseudocode has that talks to someone: give the messages on one path a branch label ("If it already has a payment", then "Otherwise"). When money moves or several writes must happen together, show the transaction as its own messages (begin, each write, commit) instead of one arrow for all of it.
+- sequence: for a flow where 2 or more actors talk (the caller, this service, the database, an external API), and always for a money step that writes balances, ledger rows or payments, even when it also has an example table. At most 14 messages, in order. Use reply for responses. Show every branch the pseudocode has that talks to someone: give the messages on one path a branch label ("If it already has a payment", then "Otherwise"). When money moves or several writes must happen together, show the transaction as its own messages (begin, each write, commit) instead of one arrow for all of it.
 - states: only when the code sets a status field. Take transitions from the code's guarded updates; an event that is handled but leaves the status as it is is a transition from a state to itself. When the session, a spec in the session or the code (a status value nothing sets) shows a state or transition that should exist but isn't built, include it with built=false; don't leave it only in the purpose.
 - example: only where concrete numbers make the behaviour checkable, mostly money or quantities: 3 to 6 rows of realistic cases, with before → after values. For money, cover the first time, a repeat of the same request, two at once, and a failure halfway, and show every account the money moves between, not only the customer's. Each row cites the lines that produce it.
-- Leave a view null when it doesn't fit. Most steps need only pseudocode.
+- Leave a view null when it doesn't fit. Most steps need only pseudocode, but a money step that moves money has both a sequence (the transaction) and an example (the numbers): the table shows what the balances become, the sequence shows which writes make them so and that they commit together.
 
 Line references:
 - Every diff line that can be cited starts with its line number in the new file. Cite those numbers exactly. Lines starting with "-" were removed and can't be cited.
