@@ -87,4 +87,11 @@ describe("checkRefs", () => {
     expect(steps[0]!.refs).toEqual([{ file: "internal/topups/service.go", start: 42, end: 42 }]);
     expect(report.stepsDropped).toBe(1);
   });
+
+  test("drops refs to docs, which the model reads but can't cite", () => {
+    const readme: FileDiff = { ...file, file: "README.md", text: "@@ -1,0 +1,2 @@\n+# Nexus\n+Who may call the API\n" };
+    const { steps, report } = checkRefs([step([{ file: "README.md", start: 1, end: 2 }])], [file, readme]);
+    expect(steps).toHaveLength(0);
+    expect(report).toMatchObject({ dropped: 1, stepsDropped: 1 });
+  });
 });

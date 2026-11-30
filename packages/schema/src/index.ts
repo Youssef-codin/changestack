@@ -393,7 +393,7 @@ export type StepDraft = z.infer<typeof StepDraft>;
 
 /** What the model returns. */
 export const WalkthroughDraft = z.object({
-  steps: z.array(StepDraft).describe("3 to 8 steps, in the order a reviewer should read them"),
+  steps: z.array(StepDraft).describe("1 to 8 steps, in the order a reviewer should read them; fewer rather than padding"),
 });
 export type WalkthroughDraft = z.infer<typeof WalkthroughDraft>;
 

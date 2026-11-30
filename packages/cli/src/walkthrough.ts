@@ -15,10 +15,12 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "3";
+const PROMPT_VERSION = "4";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
+/** Most characters of changed docs, shown as context the model can read but not cite. */
+const DOC_CHARS = 20_000;
 
 export function walkthroughModel(): string {
   return process.env.CHANGESTACK_WALKTHROUGH_MODEL?.trim() || "haiku";
@@ -27,8 +29,9 @@ export function walkthroughModel(): string {
 const SYSTEM = `You help a human review a pull request written by an AI coding agent. The reviewer will not read the code line by line. Instead they read your walkthrough: a few steps, each showing a plain-language view of one behaviour next to the exact lines that implement it. They check the view against the code, so every view must be a faithful translation of the code, never a summary that hides what it does.
 
 Pick the steps:
-- 3 to 8 steps. A step is one behaviour a reviewer has to understand to sign off, however many files or functions it spans: a contract between modules, a flow across services, who may call what, how a status changes, how money or quantities move, how data is stored.
-- Leave out what needs no judgement: imports, wiring, generated code, renames, formatting, plain getters, test files. Don't make a step for them.
+- 1 to 8 steps. A step is one behaviour a reviewer has to understand to sign off, however many files or functions it spans: a contract between modules, a flow across services, who may call what, how a status changes, how money or quantities move, how data is stored. Fewer steps are better than padding: a small PR may need one or two.
+- A step is code whose behaviour can be wrong. Leave out what needs no judgement, and don't cite it from other steps either: imports, wiring (constructing services and passing dependencies in main or setup code), config and flag parsing, generated code, renames, formatting, plain getters, struct fields that only carry a value through, error wrapping, logging, test files. Wiring earns a place only when it changes behaviour, such as a check switched off or a server bound to a new address, and then cite only those lines.
+- Changed docs (README, specs, notes) are in <docs>: read them for what the code is meant to do and what's missing, but they are not code, have no line numbers and are never a step or a ref.
 - Order the steps the way the system runs or the way a reader builds understanding: contracts and schema before the code that uses them, the entry point before its consequences.
 - kind: contract (an interface or API shape), flow (calls across services, the database or external APIs), access (auth, permissions, signatures, ownership checks), states (a status field and its transitions), money (balances, payments, amounts), data (schema, storage, migrations), other.
 
@@ -94,10 +97,15 @@ export function hunkRanges(f: FileDiff): Array<[number, number]> {
   return out;
 }
 
+/** Docs: prose the model reads for intent and gaps, never code to cite. */
+export const isDoc = (path: string) => /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(path) || /(^|\/)docs\//i.test(path);
+const codeFiles = (files: FileDiff[]) => files.filter((f) => !isDoc(f.file));
+
 const isTest = (path: string) => /(^|\/)(tests?|__tests__)\/|[._-]test\.[a-z]+$|_test\.go$|\.spec\.[a-z]+$/i.test(path);
 
 function renderPrompt(pr: PullRequest, files: FileDiff[], transcript: string | null): string {
-  const shown = files.filter((f) => f.status !== "deleted" && !GENERATED.test(f.file));
+  const docs = files.filter((f) => f.status !== "deleted" && isDoc(f.file));
+  const shown = codeFiles(files).filter((f) => f.status !== "deleted" && !GENERATED.test(f.file));
   const ordered = [...shown.filter((f) => !isTest(f.file)), ...shown.filter((f) => isTest(f.file))];
   let budget = DIFF_CHARS;
   const blocks = ordered.map((f) => {
@@ -106,7 +114,13 @@ function renderPrompt(pr: PullRequest, files: FileDiff[], transcript: string | n
     if (fits) budget -= body.length;
     return `<file path="${f.file}" status="${f.status}">\n${fits ? body : "(over the prompt budget; not shown, don't cite it)"}\n</file>`;
   });
-  const skipped = files.filter((f) => !shown.includes(f));
+  let docBudget = DOC_CHARS;
+  const docBlocks = docs.map((f) => {
+    const body = f.text.length <= docBudget ? f.text : `${f.text.slice(0, Math.max(0, docBudget))}\n(cut)`;
+    docBudget = Math.max(0, docBudget - body.length);
+    return `<doc path="${f.file}">\n${body}\n</doc>`;
+  });
+  const skipped = files.filter((f) => !shown.includes(f) && !docs.includes(f));
   return [
     `<pull_request number="${pr.number}" base="${pr.baseRefName}" head="${pr.headRefName}">${pr.title}</pull_request>`,
     "",
@@ -114,6 +128,7 @@ function renderPrompt(pr: PullRequest, files: FileDiff[], transcript: string | n
     transcript ?? "(no session transcript found)",
     "</session_transcript>",
     "",
+    ...(docBlocks.length ? ["<docs>", ...docBlocks, "</docs>", ""] : []),
     "<diff>",
     ...blocks,
     ...(skipped.length ? [`<not_shown reason="deleted, generated or lock files">${skipped.map((f) => f.file).join(", ")}</not_shown>`] : []),
@@ -128,7 +143,7 @@ function renderPrompt(pr: PullRequest, files: FileDiff[], transcript: string | n
  */
 export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepDraft[]; report: RefReport } {
   const report: RefReport = { total: 0, exact: 0, clamped: 0, dropped: 0, stepsDropped: 0 };
-  const ranges = new Map(files.map((f) => [f.file, hunkRanges(f)]));
+  const ranges = new Map(codeFiles(files).map((f) => [f.file, hunkRanges(f)]));
   const resolve = (path: string): string | null => {
     const p = path.replace(/^\.?\//, "").replace(/^[ab]\//, "");
     if (ranges.has(p)) return p;
