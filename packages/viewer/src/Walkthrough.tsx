@@ -790,10 +790,18 @@ interface Block {
   file: string;
   start: number;
   end: number;
-  rows: DiffLine[];
+  /** ctx: a line around the cited ones, shown dimmed so a lone line reads in its statement. */
+  rows: { line: DiffLine; ctx: boolean }[];
 }
 
-/** The step's lines as diff rows: each file's ranges merged when close, with the removed lines between them kept. */
+/** Lines of the diff shown, dimmed, above and below each block. */
+const CONTEXT = 3;
+
+/**
+ * The step's lines as diff rows: each file's ranges merged when close (so their context can't
+ * overlap), with the removed lines between them kept and a few lines of context either side,
+ * never past the hunk.
+ */
 function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[] {
   const byFile = new Map<string, LineRef[]>();
   for (const r of step.refs) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
@@ -802,7 +810,7 @@ function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[
     const merged: { start: number; end: number }[] = [];
     for (const r of [...refs].sort((a, b) => a.start - b.start)) {
       const last = merged.at(-1);
-      if (last && r.start <= last.end + 4) last.end = Math.max(last.end, r.end);
+      if (last && r.start <= last.end + 2 * CONTEXT + 1) last.end = Math.max(last.end, r.end);
       else merged.push({ start: r.start, end: r.end });
     }
     const all = lines(file);
@@ -813,7 +821,12 @@ function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[
         if (l.newNo !== null && l.newNo <= m.end) to = i;
       });
       if (from < 0 || to < from) continue;
-      out.push({ file, ...m, rows: all.slice(from, to + 1).filter((l) => l.kind !== "hunk") });
+      let lo = from;
+      for (let n = 0; n < CONTEXT && lo > 0 && all[lo - 1]!.kind !== "hunk"; ) if (all[--lo]!.newNo !== null) n++;
+      let hi = to;
+      for (let n = 0; n < CONTEXT && hi < all.length - 1 && all[hi + 1]!.kind !== "hunk"; ) if (all[++hi]!.newNo !== null) n++;
+      const rows = all.slice(lo, hi + 1).map((line, i) => ({ line, ctx: lo + i < from || lo + i > to }));
+      out.push({ file, ...m, rows: rows.filter((r) => r.line.kind !== "hunk") });
     }
   }
   return out;
@@ -823,7 +836,7 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
   const s = useStore();
   let pane!: HTMLElement;
   const blocks = createMemo(() => blocksFor(props.step, (f) => s.files().find((x) => x.file === f)?.lines ?? []));
-  const count = () => blocks().reduce((n, b) => n + b.rows.length, 0);
+  const count = () => blocks().reduce((n, b) => n + b.rows.filter((r) => !r.ctx).length, 0);
   const isLit = (file: string, n: number | null) => n !== null && props.lit.refs.some((r) => r.file === file && n >= r.start && n <= r.end);
   // A new step starts at the top of its code. Before the pin below, so it can't undo that scroll.
   createEffect(on(() => props.step, () => pane && (pane.scrollTop = 0)));
@@ -860,16 +873,14 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
                   {dir}
                   <b class="font-semibold text-tx">{base(b.file)}</b>
                 </span>
-                <span class="ml-auto shrink-0 text-xs">
-                  {b.start}–{b.end}
-                </span>
+                <span class="ml-auto shrink-0 text-xs">{b.start === b.end ? b.start : `${b.start}–${b.end}`}</span>
               </div>
               <div class="overflow-x-auto py-1 font-mono text-[13px] leading-6 text-codetx">
                 <For each={b.rows}>
-                  {(l) => (
+                  {({ line: l, ctx }) => (
                     <div
                       class="relative grid w-max min-w-full grid-cols-[52px_18px_auto]"
-                      classList={{ "bg-add": l.kind === "add", "bg-del": l.kind === "del", "walk-lit": isLit(b.file, l.newNo) }}
+                      classList={{ "bg-add": l.kind === "add", "bg-del": l.kind === "del", "walk-lit": isLit(b.file, l.newNo), "opacity-50": ctx && !isLit(b.file, l.newNo) }}
                       data-line={l.newNo !== null ? `${b.file}:${l.newNo}` : undefined}
                     >
                       <span class="pr-2.5 text-right text-mu select-none">{l.newNo ?? l.oldNo}</span>
