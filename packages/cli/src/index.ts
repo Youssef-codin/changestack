@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
+import type { ClassifyStatus } from "@changestack/schema";
 import { Chat } from "./chat";
 import { classify, diffHash, loadCached } from "./classify";
 import { gatherFacts } from "./facts";
 import { coderabbitComments } from "./coderabbit";
-import { describePr, parsePrTarget, prDiff, resolvePr } from "./gh";
-import { splitDiff } from "./git";
+import { describePr, parsePrTarget, type PullRequest, prDiff, resolvePr, viewPr } from "./gh";
+import { type FileDiff, splitDiff } from "./git";
 import { configuredModel, getHarness } from "./harness";
 import { repoRoot } from "./paths";
 import { openBrowser, type ReviewState, startServer } from "./serve";
@@ -47,83 +48,131 @@ async function openPr(args: string[]): Promise<void> {
 
   const root = repoRoot();
   const pr = resolvePr(root, positional[0]);
-  // Started first so it runs while the diff downloads. Read-only and best effort: a review
-  // without CodeRabbit's comments is still a review.
-  const coderabbit = args.includes("--diff")
-    ? Promise.resolve([])
-    : coderabbitComments(root, pr).catch((err) => {
-        console.error(`changestack: couldn't read CodeRabbit's comments: ${err instanceof Error ? err.message : String(err)}`);
-        return [];
-      });
-  const diff = prDiff(root, pr);
   if (args.includes("--diff")) {
-    process.stdout.write(diff);
+    process.stdout.write(prDiff(root, pr));
     return;
   }
-  const files = splitDiff(diff);
-  console.error(`changestack: ${describePr(pr)}`);
-  console.error(`changestack: ${pr.url} @ ${pr.headRefOid.slice(0, 7)}, ${files.length} file(s) changed`);
 
-  const hash = diffHash(diff);
-  const cached = args.includes("--refresh") ? null : loadCached(root, pr.number, hash);
   const harness = getHarness();
-  const state: ReviewState = {
-    chat: new Chat({ root, pr, diff, files: files.map((f) => f.file), annotation: () => state.annotation }),
-    root,
-    pr,
-    diff,
-    annotation: cached,
-    facts: null,
-    coderabbit: await coderabbit,
-    status: cached
-      ? { state: "ready", cached: true }
-      : files.length === 0
-        ? { state: "error", message: "This PR has no file changes to classify." }
-        : { state: "classifying", startedAt: new Date().toISOString(), files: files.length, model: configuredModel(harness), detail: "Starting…" },
-  };
+  const classifying = (files: number): ClassifyStatus => ({ state: "classifying", startedAt: new Date().toISOString(), files, model: configuredModel(harness), detail: "Starting…" });
+  let files: FileDiff[] = [];
+  let hash = "";
+  /** Bumped on every load, so work started for an older head can't write over a newer one. */
+  let gen = 0;
 
   const run = async () => {
     if (state.status.state !== "classifying") return;
     const started = state.status;
+    const mine = gen;
     try {
-      state.annotation = await classify({
+      const annotation = await classify({
         root,
-        pr,
+        pr: state.pr,
         files,
         hash,
         onProgress: (detail) => {
-          if (state.status.state === "classifying") state.status = { ...started, detail };
+          if (mine === gen && state.status.state === "classifying") state.status = { ...started, detail };
         },
       });
+      if (mine !== gen) return;
+      state.annotation = annotation;
       state.status = { state: "ready", cached: false };
-      const a = state.annotation;
-      console.error(`changestack: classified ${a.sections.length} section(s), ${a.flags.length} flag(s) with ${a.model}`);
+      console.error(`changestack: classified ${annotation.sections.length} section(s), ${annotation.flags.length} flag(s) with ${annotation.model}`);
     } catch (err) {
+      if (mine !== gen) return;
       const message = err instanceof Error ? err.message : String(err);
       state.status = { state: "error", message };
       console.error(`changestack: classification failed: ${message}`);
     }
   };
+
+  /**
+   * Show `next` (the PR at some head): its diff, a cached classification or a fresh one in the
+   * background, CI and CodeRabbit's comments. Runs at startup and again when the viewer asks for
+   * new commits. Resolves once the diff is in; classification carries on.
+   */
+  const load = async (next: PullRequest, refresh: boolean) => {
+    const mine = ++gen;
+    // Started first so it runs while the diff downloads. Read-only and best effort: a review
+    // without CodeRabbit's comments is still a review.
+    const coderabbit = coderabbitComments(root, next).catch((err) => {
+      console.error(`changestack: couldn't read CodeRabbit's comments: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    });
+    const diff = prDiff(root, next);
+    const nextFiles = splitDiff(diff);
+    const nextHash = diffHash(diff);
+    const cached = refresh ? null : loadCached(root, next.number, nextHash);
+    console.error(`changestack: ${describePr(next)}`);
+    console.error(`changestack: ${next.url} @ ${next.headRefOid.slice(0, 7)}, ${nextFiles.length} file(s) changed`);
+    const comments = await coderabbit;
+    if (mine !== gen) return;
+    files = nextFiles;
+    hash = nextHash;
+    Object.assign(state, {
+      pr: next,
+      diff,
+      annotation: cached,
+      facts: null,
+      coderabbit: comments,
+      status: cached ? { state: "ready", cached: true } : files.length === 0 ? { state: "error", message: "This PR has no file changes to classify." } : classifying(files.length),
+    } satisfies Partial<ReviewState>);
+    if (comments.length) console.error(`changestack: ${comments.length} CodeRabbit comment(s)`);
+    console.error(`changestack: ${cached ? "using cached classification" : files.length ? "classifying in the background" : "nothing to classify"}`);
+    // Not cached with the annotation: CI moves, and new sessions may have run tests since.
+    void gatherFacts(root, next, files, harness).then((facts) => {
+      if (mine === gen) state.facts = facts;
+    });
+    void run();
+  };
+
+  const state: ReviewState = {
+    chat: null as unknown as Chat,
+    root,
+    pr,
+    diff: "",
+    annotation: null,
+    facts: null,
+    coderabbit: [],
+    status: { state: "error", message: "Loading…" },
+  };
+  // Getters, so the Ask panel follows a reload to the PR's newer head.
+  state.chat = new Chat({
+    root,
+    get pr() {
+      return state.pr;
+    },
+    get diff() {
+      return state.diff;
+    },
+    get files() {
+      return files.map((f) => f.file);
+    },
+    annotation: () => state.annotation,
+  });
+  await load(pr, args.includes("--refresh"));
+
   // Retry from the viewer: only after a failure, and only when there are files to classify.
   const retry = () => {
     if (state.status.state !== "error" || files.length === 0) return false;
-    state.status = { state: "classifying", startedAt: new Date().toISOString(), files: files.length, model: configuredModel(harness), detail: "Starting…" };
+    state.status = classifying(files.length);
     console.error("changestack: classifying again");
     void run();
     return true;
   };
+  // New commits from the viewer: look the PR up again and show its newest head.
+  const reload = async () => {
+    const next = viewPr(root, String(state.pr.number));
+    if (next.headRefOid === state.pr.headRefOid) return false;
+    console.error(`changestack: loading new commits`);
+    await load(next, false);
+    return true;
+  };
 
-  const server = startServer(state, port, retry);
+  const server = startServer(state, port, retry, reload);
   const url = `http://${server.hostname}:${server.port}`;
-  if (state.coderabbit.length) console.error(`changestack: ${state.coderabbit.length} CodeRabbit comment(s)`);
-  console.error(`changestack: ${cached ? "using cached classification" : files.length ? "classifying in the background" : "nothing to classify"}`);
   console.error(`changestack: open ${url}  (Ctrl+C to stop)`);
   if (!args.includes("--no-open")) openBrowser(url);
-
-  // Not cached with the annotation: CI moves, and new sessions may have run tests since.
-  void gatherFacts(root, pr, files, harness).then((facts) => (state.facts = facts));
-
-  await run();
 }
 
 const [cmd, ...args] = process.argv.slice(2);

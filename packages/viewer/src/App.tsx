@@ -76,7 +76,7 @@ function Classifying() {
   );
 }
 
-/** The PR moved on: this run still shows the diff it started with. */
+/** The PR moved on: offer to load its new commits in place. */
 function NewCommitsBanner() {
   const s = useStore();
   const [dismissed, setDismissed] = createSignal<string | null>(null);
@@ -85,14 +85,20 @@ function NewCommitsBanner() {
     <Show when={!s.offline() && s.newHead() && s.newHead() !== dismissed() ? s.newHead() : null}>
       {(head) => (
         <div
-          class="fade-in fixed bottom-4 left-1/2 z-[45] flex w-max max-w-[min(680px,calc(100vw-32px))] -translate-x-1/2 items-center gap-3 rounded-2xl bg-ink py-2.5 pr-2.5 pl-4 text-sm text-white shadow-lg"
+          class="fade-in fixed bottom-4 left-1/2 z-[45] flex w-max max-w-[min(680px,calc(100vw-32px))] -translate-x-1/2 items-center gap-3 rounded-2xl bg-ink py-2 pr-2 pl-4 text-sm text-white shadow-lg"
           role="status"
         >
-          <Icon name="refresh" class="shrink-0 text-[18px] text-pk" />
+          <Icon name="refresh" class={`shrink-0 text-[18px] text-pk ${s.reloading() ? "spin" : ""}`} />
           <span class="min-w-0">
-            <b class="font-semibold">This PR has new commits</b> ({head().slice(0, 7)}). Stop changestack and run{" "}
-            <code class="font-mono text-[13px]">changestack {s.pr()?.number}</code> again to see them.
+            <b class="font-semibold">This PR has new commits</b> ({head().slice(0, 7)}).
           </span>
+          <button
+            class="shrink-0 rounded-full bg-white/10 px-3 py-1 font-semibold hover:bg-white/20 disabled:opacity-60"
+            disabled={s.reloading()}
+            onClick={() => void s.loadNewCommits()}
+          >
+            {s.reloading() ? "Loading…" : "Load them"}
+          </button>
           <button class="grid size-7 shrink-0 place-items-center rounded-full text-[16px] hover:bg-white/10" title="Dismiss" onClick={() => setDismissed(head())}>
             <Icon name="close" />
           </button>

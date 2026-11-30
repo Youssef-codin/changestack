@@ -116,6 +116,22 @@ export function createStore() {
       setOffline(true);
     }
   };
+  /** Show the new commits in place: the CLI fetches the PR again, then the page reloads its payload. */
+  const [reloading, setReloading] = createSignal(false);
+  const loadNewCommits = async () => {
+    if (reloading()) return;
+    setReloading(true);
+    try {
+      const res = await fetch("/api/reload", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `POST /api/reload → ${res.status}`);
+      await refetch();
+      setNewHead(null);
+    } catch (e) {
+      setError(`Couldn't load the new commits: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setReloading(false);
+    }
+  };
   const heartbeat = setInterval(() => void ping(), 5000);
   const onVisible = () => document.visibilityState === "visible" && void ping();
   document.addEventListener("visibilitychange", onVisible);
@@ -625,6 +641,8 @@ export function createStore() {
     readWithoutTiers: () => setReadUntiered(true),
     retry,
     retrying,
+    reloading,
+    loadNewCommits,
     offline,
     now,
     review,

@@ -193,8 +193,10 @@ async function handleSubmit(req: Request, state: ReviewState): Promise<Response>
 /**
  * Serve the viewer and API for one PR. Tries `port`, then any free port.
  * `retry` starts classification again after it failed; it returns false when there's nothing to retry.
+ * `reload` shows the PR's newest head; it returns false when the head hasn't moved.
  */
-export function startServer(state: ReviewState, port: number, retry: () => boolean) {
+export function startServer(state: ReviewState, port: number, retry: () => boolean, reload: () => Promise<boolean>) {
+  let reloading: Promise<boolean> | null = null;
   const ciTries = { busy: false, at: Date.now() };
   const head = { latest: state.pr.headRefOid, busy: false, at: Date.now() };
   const refreshHead = () => {
@@ -241,6 +243,18 @@ export function startServer(state: ReviewState, port: number, retry: () => boole
       if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
       if (!retry()) return Response.json({ error: `can't classify while ${state.status.state}` }, { status: 409 });
       return Response.json(state.status);
+    }
+    // POST /api/reload → load the PR's new commits in place. One at a time; a second click joins the first.
+    if (url.pathname === "/api/reload" && req.method === "POST") {
+      if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
+      reloading ??= reload().finally(() => (reloading = null));
+      try {
+        const moved = await reloading;
+        head.latest = state.pr.headRefOid;
+        return Response.json({ moved, head: state.pr.headRefOid });
+      } catch (err) {
+        return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });
+      }
     }
     if (url.pathname === "/api/drafts" || url.pathname.startsWith("/api/drafts/")) return handleDrafts(req, url, state);
     if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) return handleChat(req, url, state);
