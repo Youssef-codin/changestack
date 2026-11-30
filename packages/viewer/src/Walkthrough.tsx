@@ -401,7 +401,7 @@ function Pseudo(props: { lines: PseudoLine[]; link: Link }) {
             tabIndex={l.refs.length ? 0 : undefined}
             class="group/pl relative flex items-baseline gap-2.5 rounded-lg py-[5px] pr-2 text-[14.5px] leading-snug"
             classList={{
-              "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg data-[on]:shadow-[inset_2px_0_0_var(--color-pk)]": l.refs.length > 0,
+              "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg data-[on]:before:absolute data-[on]:before:inset-y-0 data-[on]:before:left-0 data-[on]:before:w-[2px] data-[on]:before:bg-pk data-[on]:before:content-['']": l.refs.length > 0,
               "text-deviation": l.refs.length === 0,
             }}
             style={{ "padding-left": `${10 + l.indent * 24}px` }}
