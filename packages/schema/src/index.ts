@@ -341,6 +341,10 @@ export const SequenceDiagram = z.object({
       label: z.string().describe("What is sent or done, at most ~6 words"),
       note: z.string().nullable().describe("A short second line, or null"),
       reply: z.boolean().describe("True for a response to an earlier message"),
+      branch: z
+        .string()
+        .nullable()
+        .describe("When the message happens only on one path, that path's label, e.g. \"If it already has a payment\" or \"Otherwise\"; consecutive messages share it. Null on the main path"),
       refs: z.array(LineRef),
     }),
   ),
@@ -354,7 +358,7 @@ export const StateDiagram = z.object({
     z.object({
       from: z.string(),
       to: z.string(),
-      label: z.string().describe("What triggers it, at most ~4 words"),
+      label: z.string().describe("What triggers it, at most ~4 words. from = to for an event that leaves the state as it is"),
       movesMoney: z.boolean(),
       built: z.boolean().describe("False for a transition the session or spec expects but the code doesn't have"),
       refs: z.array(LineRef),
@@ -412,3 +416,12 @@ export const Walkthrough = WalkthroughDraft.extend({
   refs: RefReport,
 });
 export type Walkthrough = z.infer<typeof Walkthrough>;
+
+/** Where the PR's walkthrough stands. It is only written when the reviewer asks: it is a model call. */
+export const WalkthroughStatus = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("idle"), model: z.string() }),
+  z.object({ state: z.literal("writing"), model: z.string(), startedAt: z.string() }),
+  z.object({ state: z.literal("ready"), walkthrough: Walkthrough }),
+  z.object({ state: z.literal("error"), model: z.string(), message: z.string() }),
+]);
+export type WalkthroughStatus = z.infer<typeof WalkthroughStatus>;
