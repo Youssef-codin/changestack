@@ -22,7 +22,7 @@ The review opens in your browser. Then:
 
 Nothing is posted until you click Submit and confirm. Reviews only comment; they never approve or request changes.
 
-Options: `--port <n>` (default 4317), `--no-open`, `--refresh` (classify again even if cached), `--diff` (print the PR's diff and exit).
+Options: `--port <n>` (default 4317), `--no-open`, `--refresh` (classify again even if cached), `--diff` (print the PR's diff and exit), `--walkthrough` (print the PR's walkthrough as JSON and exit; experimental, see below).
 
 ## Requirements
 
@@ -58,12 +58,17 @@ What to check first:
 
 If [CodeRabbit](https://coderabbit.ai) has reviewed the PR, its comments show in the Context margin beside their lines, with their own icon and color. Comments on a whole file, outdated ones, and the "outside diff range" ones from its review bodies sit at the top of the file; ones on files outside the diff open on GitHub. They're read once with `gh api` when changestack starts. Threads resolved on GitHub show as resolved. **Resolve** and **Reply as draft** work as they do for flags, and change nothing on GitHub until you submit.
 
+### Walkthrough (experimental)
+
+`changestack <pr> --walkthrough` writes the PR as 3 to 8 steps, one per behaviour a reviewer has to sign off (a contract, a flow across services, access, status changes, money, data), and prints them as JSON. Each step has what it's for, the lines to read, pseudocode where every line cites the lines it translates, and, where they fit, a sequence diagram, a state diagram or a table of example numbers. Unlike classification, the model gets the whole diff, with each line numbered, plus the session transcript. Every cited range is checked against the diff: kept if it lies in a hunk, clamped if it runs past one, dropped otherwise; the counts go to stderr. Walkthroughs are cached in `.git/changestack/walkthroughs/` by diff hash. The viewer doesn't show them yet.
+
 ### Configuration
 
 | Variable | Default | |
 |---|---|---|
 | `CHANGESTACK_MODEL` | `haiku` | Pin an exact model ID |
 | `CHANGESTACK_TRANSCRIPT_CHARS` | `24000` | Most transcript sent to the model; `0` turns transcripts off |
+| `CHANGESTACK_WALKTHROUGH_MODEL` | `haiku` | Model that writes walkthroughs |
 
 ### Storage
 

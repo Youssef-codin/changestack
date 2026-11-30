@@ -16,7 +16,7 @@ const LINE_CHARS = 120;
 const TOTAL_CHARS = 40_000;
 
 /** Files whose body says nothing a reviewer needs: lockfiles, codegen output, snapshots, minified bundles. */
-const GENERATED =
+export const GENERATED =
   /(^|\/)(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|go\.sum|poetry\.lock|composer\.lock|Gemfile\.lock)$|\.(snap|min\.js|min\.css|pb\.go)$|(\.generated\.|_gen\.go$|\/generated\/|\/sqlc\/.*\.go$)/i;
 
 function counts(text: string): { add: number; del: number } {

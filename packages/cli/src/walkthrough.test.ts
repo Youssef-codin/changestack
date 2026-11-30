@@ -1,0 +1,90 @@
+import { describe, expect, test } from "bun:test";
+import type { StepDraft } from "@changestack/schema";
+import type { FileDiff } from "./git";
+import { checkRefs, hunkRanges, numberDiff } from "./walkthrough";
+
+const file: FileDiff = {
+  file: "internal/topups/service.go",
+  status: "modified",
+  text: [
+    "diff --git a/internal/topups/service.go b/internal/topups/service.go",
+    "--- a/internal/topups/service.go",
+    "+++ b/internal/topups/service.go",
+    "@@ -10,3 +10,4 @@ func Create(",
+    " a := 1",
+    "-b := 2",
+    "+b := 3",
+    "+c := 4",
+    " return a",
+    "@@ -40,2 +41,2 @@ func credit(",
+    " x := 1",
+    "+y := 2",
+  ].join("\n"),
+};
+
+const step = (refs: StepDraft["refs"], pseudo: StepDraft["refs"] = []): StepDraft => ({
+  title: "Crediting",
+  kind: "money",
+  purpose: "Adds money.",
+  refs,
+  pseudocode: [{ indent: 0, text: "add it", refs: pseudo }],
+  sequence: null,
+  states: null,
+  example: null,
+});
+
+describe("numberDiff", () => {
+  test("numbers added and context lines on the new side, leaves removed lines unnumbered", () => {
+    expect(numberDiff(file).split("\n")).toEqual([
+      "@@ func Create(",
+      "  10   a := 1",
+      "     - b := 2",
+      "  11 + b := 3",
+      "  12 + c := 4",
+      "  13   return a",
+      "@@ func credit(",
+      "  41   x := 1",
+      "  42 + y := 2",
+    ]);
+  });
+});
+
+describe("hunkRanges", () => {
+  test("gives each hunk's new-side lines", () => {
+    expect(hunkRanges(file)).toEqual([
+      [10, 13],
+      [41, 42],
+    ]);
+  });
+});
+
+describe("checkRefs", () => {
+  test("keeps refs inside a hunk and resolves a short path that names one file", () => {
+    const { steps, report } = checkRefs([step([{ file: "service.go", start: 11, end: 12 }])], [file]);
+    expect(steps[0]!.refs).toEqual([{ file: "internal/topups/service.go", start: 11, end: 12 }]);
+    expect(report).toEqual({ total: 1, exact: 1, clamped: 0, dropped: 0, stepsDropped: 0 });
+  });
+
+  test("clamps a range that runs past its hunk, drops one between hunks or in an unknown file", () => {
+    const { steps, report } = checkRefs(
+      [step([{ file: "internal/topups/service.go", start: 12, end: 20 }], [
+        { file: "internal/topups/service.go", start: 20, end: 30 },
+        { file: "other.go", start: 1, end: 2 },
+      ])],
+      [file],
+    );
+    expect(steps[0]!.refs).toEqual([{ file: "internal/topups/service.go", start: 12, end: 13 }]);
+    expect(steps[0]!.pseudocode[0]!.refs).toEqual([]);
+    expect(report).toMatchObject({ total: 3, exact: 0, clamped: 1, dropped: 2 });
+  });
+
+  test("drops a step with nothing left to show, and fills empty step refs from its pseudocode", () => {
+    const { steps, report } = checkRefs(
+      [step([{ file: "nope.go", start: 1, end: 1 }]), step([], [{ file: "internal/topups/service.go", start: 42, end: 42 }])],
+      [file],
+    );
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.refs).toEqual([{ file: "internal/topups/service.go", start: 42, end: 42 }]);
+    expect(report.stepsDropped).toBe(1);
+  });
+});

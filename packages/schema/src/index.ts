@@ -310,3 +310,105 @@ export type ChatThread = z.infer<typeof ChatThread>;
 /** Kept per PR in `.git/changestack/chats/`; the last thread is the open one. */
 export const ChatSet = z.object({ version: z.literal(1), pr: z.number().int(), threads: z.array(ChatThread) });
 export type ChatSet = z.infer<typeof ChatSet>;
+
+/* ---------- Walkthrough: the PR as steps, each a view of the code beside the code itself ---------- */
+
+/** What a step is about. Sets its pill and which views make sense. */
+export const StepKind = z.enum(["contract", "flow", "access", "states", "money", "data", "other"]);
+export type StepKind = z.infer<typeof StepKind>;
+
+/** New-side lines of one changed file, inclusive. */
+export const LineRef = z.object({
+  file: z.string().describe("Path exactly as in the diff's <file path>"),
+  start: z.number().int().describe("First line number, as printed at the start of the diff line"),
+  end: z.number().int().describe("Last line number, inclusive; same as start for one line"),
+});
+export type LineRef = z.infer<typeof LineRef>;
+
+export const PseudoLine = z.object({
+  indent: z.number().int().min(0).max(4).describe("Nesting depth: 0 top level, 1 inside an if/loop, …"),
+  text: z.string().describe("Plain words for what these lines do, at most ~15 words. **bold** the key word if one matters"),
+  refs: z.array(LineRef).describe("The exact lines this pseudocode line describes; empty only for a line about something the code lacks"),
+});
+export type PseudoLine = z.infer<typeof PseudoLine>;
+
+export const SequenceDiagram = z.object({
+  participants: z.array(z.string()).describe("2 to 5 actors left to right, e.g. Caller, Top-ups, Postgres, Stripe"),
+  messages: z.array(
+    z.object({
+      from: z.string().describe("One of participants"),
+      to: z.string().describe("One of participants; the same as from for work done locally"),
+      label: z.string().describe("What is sent or done, at most ~6 words"),
+      note: z.string().nullable().describe("A short second line, or null"),
+      reply: z.boolean().describe("True for a response to an earlier message"),
+      refs: z.array(LineRef),
+    }),
+  ),
+});
+export type SequenceDiagram = z.infer<typeof SequenceDiagram>;
+
+export const StateDiagram = z.object({
+  states: z.array(z.string()).describe("Every status value, as spelled in the code"),
+  final: z.array(z.string()).describe("States nothing leaves"),
+  transitions: z.array(
+    z.object({
+      from: z.string(),
+      to: z.string(),
+      label: z.string().describe("What triggers it, at most ~4 words"),
+      movesMoney: z.boolean(),
+      built: z.boolean().describe("False for a transition the session or spec expects but the code doesn't have"),
+      refs: z.array(LineRef),
+    }),
+  ),
+});
+export type StateDiagram = z.infer<typeof StateDiagram>;
+
+export const ExampleTable = z.object({
+  columns: z.array(z.string()).describe("First column names the case; others show values, e.g. Balance"),
+  rows: z.array(
+    z.object({
+      cells: z.array(z.string()).describe("One per column. Show a change as `before → after`"),
+      refs: z.array(LineRef),
+    }),
+  ),
+  note: z.string().nullable().describe("One sentence on units or assumptions, or null"),
+});
+export type ExampleTable = z.infer<typeof ExampleTable>;
+
+export const StepDraft = z.object({
+  title: z.string().describe("2 to 5 words, as the user would name the behaviour, e.g. \"Crediting the account\""),
+  kind: StepKind,
+  purpose: z.string().describe("What this piece is supposed to do, in plain words, 1 to 3 sentences"),
+  refs: z.array(LineRef).describe("All the lines a reviewer needs to read for this step"),
+  pseudocode: z.array(PseudoLine),
+  sequence: SequenceDiagram.nullable(),
+  states: StateDiagram.nullable(),
+  example: ExampleTable.nullable(),
+});
+export type StepDraft = z.infer<typeof StepDraft>;
+
+/** What the model returns. */
+export const WalkthroughDraft = z.object({
+  steps: z.array(StepDraft).describe("3 to 8 steps, in the order a reviewer should read them"),
+});
+export type WalkthroughDraft = z.infer<typeof WalkthroughDraft>;
+
+/** How many line references survived the check against the diff. */
+export const RefReport = z.object({ total: z.number(), exact: z.number(), clamped: z.number(), dropped: z.number(), stepsDropped: z.number() });
+export type RefReport = z.infer<typeof RefReport>;
+
+/** What gets cached under `.git/changestack/walkthroughs/` and served to the viewer. */
+export const Walkthrough = WalkthroughDraft.extend({
+  version: z.literal(1),
+  pr: z.number().int().positive(),
+  head: z.string(),
+  diffHash: z.string(),
+  createdAt: z.string(),
+  model: z.string(),
+  usage: z
+    .object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), costUsd: z.number().nullable() })
+    .optional(),
+  transcripts: z.array(z.string()),
+  refs: RefReport,
+});
+export type Walkthrough = z.infer<typeof Walkthrough>;

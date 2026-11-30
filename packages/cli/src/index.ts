@@ -9,6 +9,7 @@ import { type FileDiff, splitDiff } from "./git";
 import { configuredModel, getHarness } from "./harness";
 import { repoRoot } from "./paths";
 import { openBrowser, type ReviewState, startServer } from "./serve";
+import { loadWalkthrough, makeWalkthrough, walkthroughHash, walkthroughModel } from "./walkthrough";
 
 const USAGE = `changestack — review AI-written changes in the order that matters
 
@@ -20,10 +21,13 @@ const USAGE = `changestack — review AI-written changes in the order that matte
       --no-open      don't open the browser
       --refresh      ignore the cached classification and run the model again
       --diff         print the PR's raw diff to stdout and exit
+      --walkthrough  write the PR's walkthrough (cached by diff hash) as JSON to stdout and exit;
+                     how many of its line references held up goes to stderr
 
 Environment: CHANGESTACK_MODEL pins the classifier's model; CHANGESTACK_CHAT_MODEL the model
 that answers questions in the viewer's Ask panel (default sonnet); CHANGESTACK_TRANSCRIPT_CHARS
-caps how much session transcript goes into the prompt (default 24000, 0 = off).`;
+caps how much session transcript goes into the prompt (default 24000, 0 = off);
+CHANGESTACK_WALKTHROUGH_MODEL the model that writes walkthroughs (default haiku).`;
 
 function flagValue(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -40,7 +44,7 @@ async function openPr(args: string[]): Promise<void> {
   const portArg = flagValue(args, "--port");
   const port = portArg === undefined ? 4317 : Number(portArg);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`bad --port: ${portArg}`);
-  const known = new Set(["--diff", "--no-open", "--refresh"]);
+  const known = new Set(["--diff", "--no-open", "--refresh", "--walkthrough"]);
   const unknown = args.filter((a) => a.startsWith("--") && !known.has(a));
   if (unknown.length) throw new Error(`unknown option ${unknown[0]}; see \`changestack help\``);
   const positional = args.filter((a) => !a.startsWith("--"));
@@ -50,6 +54,18 @@ async function openPr(args: string[]): Promise<void> {
   const pr = resolvePr(root, positional[0]);
   if (args.includes("--diff")) {
     process.stdout.write(prDiff(root, pr));
+    return;
+  }
+  if (args.includes("--walkthrough")) {
+    const diff = prDiff(root, pr);
+    const hash = walkthroughHash(diff);
+    const cached = args.includes("--refresh") ? null : loadWalkthrough(root, pr.number, hash);
+    if (!cached) console.error(`changestack: writing the walkthrough for ${describePr(pr)} with ${walkthroughModel()}…`);
+    const w = cached ?? (await makeWalkthrough({ root, pr, files: splitDiff(diff), hash }));
+    const r = w.refs;
+    console.error(`changestack: ${cached ? "cached, " : ""}${w.steps.length} step(s) by ${w.model}; line refs: ${r.exact}/${r.total} exact, ${r.clamped} clamped, ${r.dropped} dropped; ${r.stepsDropped} step(s) dropped`);
+    if (w.usage) console.error(`changestack: tokens in ${w.usage.input + w.usage.cacheRead + w.usage.cacheWrite}, out ${w.usage.output}`);
+    process.stdout.write(`${JSON.stringify(w, null, 2)}\n`);
     return;
   }
 

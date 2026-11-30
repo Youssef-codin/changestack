@@ -31,3 +31,7 @@ export const reviewCachePath = (root: string, pr: number, diffHash: string) =>
 
 /** Reviewed marks for one PR. */
 export const marksPath = (root: string, pr: number) => join(gitStateDir(root, "marks"), `pr-${pr}.json`);
+
+/** Cached walkthrough for one PR at one diff. */
+export const walkthroughCachePath = (root: string, pr: number, hash: string) =>
+  join(gitStateDir(root, "walkthroughs"), `pr-${pr}-${hash.slice(0, 16)}.json`);
