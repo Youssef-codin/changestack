@@ -16,7 +16,7 @@ changestack https://github.com/owner/repo/pull/123
 
 The review opens in your browser. Then:
 
-1. Read top to bottom. `j`/`k` move between files, `x` expands or collapses, `r` marks a file reviewed. Marks are saved in `.git/changestack/marks/` and survive pushes for files whose diff didn't change; changed files show their new lines with a pink bar. The viewer says when the PR has new commits; run changestack again to see them.
+1. Read top to bottom. `j`/`k` move between files, `x` expands or collapses, `r` marks a file reviewed. Marks are saved in `.git/changestack/marks/` and survive pushes for files whose diff didn't change; changed files show their new lines with a pink bar. When the PR gets new commits, the viewer offers to load them in place.
 2. Click **+** next to any line to comment. Comments are saved as drafts on this machine.
 3. Click **Submit review** to post every draft as one GitHub review under your account, or **Copy all as prompt** to paste them back into your agent.
 
