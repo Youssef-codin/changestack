@@ -10,7 +10,7 @@ import { SubmitDrawer } from "./Submit";
 import { Tooltip } from "./Tooltip";
 import { plural, TopBar } from "./ui";
 
-/** Two screens: the Briefing opens first, Review is the diff. Submit is a drawer over either. */
+/** Three screens: the Walkthrough opens first, the Briefing sums the PR up, Review is the diff. Submit is a drawer over any. */
 export function App() {
   const store = createStore();
   return (

@@ -296,6 +296,24 @@ export function Review() {
         >
           <Tools headShown={(file) => headsShown().has(file)} />
           <div class="paper" style={{ "min-height": `calc(100% - ${TOOLS_H}px)` }}>
+          <Show when={s.status()?.state === "idle" && !s.isEmpty()}>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ln px-8 py-2 text-[13px]" role="status">
+              <Icon name="layers" class="text-[16px] text-mu" />
+              <span class="min-w-0 flex-1 text-mu">Showing the diff in GitHub order. Classify it to sort files into tiers and raise flags.</span>
+              <button
+                class="inline-flex items-center gap-1 rounded-full px-3 py-1 font-medium shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov disabled:opacity-50"
+                disabled={s.starting() || s.offline()}
+                onClick={() => {
+                  // Keep the diff up while it runs; files reorder once it lands.
+                  s.readWithoutTiers();
+                  void s.classify();
+                }}
+              >
+                <Icon name="neurology" class={`text-[14px] ${s.starting() ? "spin" : ""}`} />
+                Classify
+              </button>
+            </div>
+          </Show>
           <Show when={s.status()?.state === "classifying"}>
             <div class="flex items-center gap-2 border-b border-ln px-8 py-2 text-[13px] text-mu" role="status">
               <Icon name="progress_activity" class="spin text-[16px]" />
@@ -311,10 +329,13 @@ export function Review() {
                 </span>
                 <button
                   class="inline-flex items-center gap-1 rounded-full px-3 py-1 font-medium shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov disabled:opacity-50"
-                  disabled={s.retrying() || s.offline()}
-                  onClick={() => void s.retry()}
+                  disabled={s.starting() || s.offline()}
+                  onClick={() => {
+                    s.readWithoutTiers();
+                    void s.classify();
+                  }}
                 >
-                  <Icon name="refresh" class={`text-[14px] ${s.retrying() ? "spin" : ""}`} />
+                  <Icon name="refresh" class={`text-[14px] ${s.starting() ? "spin" : ""}`} />
                   Try again
                 </button>
               </div>

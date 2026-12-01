@@ -15,11 +15,12 @@ const USAGE = `changestack — review AI-written changes in the order that matte
 
   changestack [<number|url>] [options]  open a PR for review: the given one, else the current
                                         branch's PR, else pick from open PRs (needs \`gh\`; no checkout).
-                                        Classifies the diff (cached by diff hash), starts the viewer
-                                        and opens it in the browser.
+                                        Writes the walkthrough (cached by diff hash), starts the viewer
+                                        and opens it there. The diff is classified only when you ask
+                                        in the viewer, or straight away when a classification is cached.
       --port <n>     viewer port (default 4317; falls back to a free one)
       --no-open      don't open the browser
-      --refresh      ignore the cached classification and run the model again
+      --refresh      ignore the cached walkthrough and classification; write the walkthrough again
       --diff         print the PR's raw diff to stdout and exit
       --walkthrough  write the PR's walkthrough (cached by diff hash) as JSON to stdout and exit;
                      how many of its line references held up goes to stderr
@@ -38,7 +39,7 @@ function flagValue(args: string[], name: string): string | undefined {
   return v;
 }
 
-/** The one command: pick the PR, serve it straight away, classify in the background unless cached. */
+/** The one command: pick the PR, serve it straight away, write the walkthrough in the background unless cached. */
 async function openPr(args: string[]): Promise<void> {
   args = [...args];
   const portArg = flagValue(args, "--port");
@@ -70,6 +71,7 @@ async function openPr(args: string[]): Promise<void> {
   }
 
   const harness = getHarness();
+  const idle = (files: number): ClassifyStatus => ({ state: "idle", files, model: configuredModel(harness) });
   const classifying = (files: number): ClassifyStatus => ({ state: "classifying", startedAt: new Date().toISOString(), files, model: configuredModel(harness), detail: "Starting…" });
   let files: FileDiff[] = [];
   let hash = "";
@@ -104,9 +106,9 @@ async function openPr(args: string[]): Promise<void> {
   };
 
   /**
-   * Show `next` (the PR at some head): its diff, a cached classification or a fresh one in the
-   * background, CI and CodeRabbit's comments. Runs at startup and again when the viewer asks for
-   * new commits. Resolves once the diff is in; classification carries on.
+   * Show `next` (the PR at some head): its diff, its walkthrough (cached, or written in the
+   * background), a cached classification if there is one, CI and CodeRabbit's comments. Runs at
+   * startup and again when the viewer asks for new commits. Resolves once the diff is in.
    */
   const load = async (next: PullRequest, refresh: boolean) => {
     const mine = ++gen;
@@ -136,15 +138,17 @@ async function openPr(args: string[]): Promise<void> {
       facts: null,
       coderabbit: comments,
       walkthrough: walk ? { state: "ready", walkthrough: walk } : { state: "idle", model: walkthroughModel() },
-      status: cached ? { state: "ready", cached: true } : files.length === 0 ? { state: "error", message: "This PR has no file changes to classify." } : classifying(files.length),
+      status: cached ? { state: "ready", cached: true } : files.length === 0 ? { state: "error", message: "This PR has no file changes to classify." } : idle(files.length),
     } satisfies Partial<ReviewState>);
     if (comments.length) console.error(`changestack: ${comments.length} CodeRabbit comment(s)`);
-    console.error(`changestack: ${cached ? "using cached classification" : files.length ? "classifying in the background" : "nothing to classify"}`);
+    if (cached) console.error("changestack: using cached classification");
+    if (walk) console.error("changestack: using cached walkthrough");
     // Not cached with the annotation: CI moves, and new sessions may have run tests since.
     void gatherFacts(root, next, files, harness).then((facts) => {
       if (mine === gen) state.facts = facts;
     });
-    void run();
+    // The walkthrough is the main read, so it's written straight away. Classification waits to be asked for.
+    writeWalkthrough();
   };
 
   const state: ReviewState = {
@@ -172,13 +176,12 @@ async function openPr(args: string[]): Promise<void> {
     },
     annotation: () => state.annotation,
   });
-  await load(pr, args.includes("--refresh"));
-
-  // Retry from the viewer: only after a failure, and only when there are files to classify.
-  const retry = () => {
-    if (state.status.state !== "error" || files.length === 0) return false;
+  // Classify when the viewer asks: the first time, or again after a failure. Only with files to classify.
+  const startClassify = () => {
+    const was = state.status.state;
+    if ((was !== "idle" && was !== "error") || files.length === 0) return false;
     state.status = classifying(files.length);
-    console.error("changestack: classifying again");
+    console.error(`changestack: classifying${was === "error" ? " again" : ""}`);
     void run();
     return true;
   };
@@ -191,8 +194,8 @@ async function openPr(args: string[]): Promise<void> {
     return true;
   };
 
-  // Write the walkthrough when the viewer asks for it: never on its own, since it is a model call.
-  const writeWalkthrough = () => {
+  // Write the walkthrough: on load unless cached, and again from the viewer after a failure.
+  function writeWalkthrough() {
     const w = state.walkthrough.state;
     if (w === "writing" || w === "ready" || files.length === 0) return false;
     const mine = gen;
@@ -213,9 +216,10 @@ async function openPr(args: string[]): Promise<void> {
         console.error(`changestack: walkthrough failed: ${message}`);
       });
     return true;
-  };
+  }
 
-  const server = startServer(state, port, retry, reload, writeWalkthrough);
+  await load(pr, args.includes("--refresh"));
+  const server = startServer(state, port, startClassify, reload, writeWalkthrough);
   const url = `http://${server.hostname}:${server.port}`;
   console.error(`changestack: open ${url}  (Ctrl+C to stop)`);
   if (!args.includes("--no-open")) openBrowser(url);

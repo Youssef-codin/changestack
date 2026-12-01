@@ -63,7 +63,8 @@ async function fetchReview(): Promise<ReviewPayload> {
   return res.json();
 }
 
-const screenFromHash = (): Screen => (location.hash === "#review" ? "review" : location.hash === "#walkthrough" ? "walkthrough" : "briefing");
+/** The walkthrough is the main read, so it's where the page opens. */
+const screenFromHash = (): Screen => (location.hash === "#review" ? "review" : location.hash === "#briefing" ? "briefing" : "walkthrough");
 
 export function createStore() {
   const [error, setError] = createSignal<string | null>(null);
@@ -82,18 +83,18 @@ export function createStore() {
   const [readUntiered, setReadUntiered] = createSignal(false);
   /** Hold the diff behind a loading screen, rather than show it unsorted and then reshuffle it. */
   const waiting = () => status()?.state === "classifying" && !tiered() && !readUntiered();
-  // Classify again after a failure; polling picks up once the status reads classifying.
-  const [retrying, setRetrying] = createSignal(false);
-  const retry = async () => {
-    setRetrying(true);
+  // Classify on request (it never runs on its own), or again after a failure; polling picks up once the status reads classifying.
+  const [starting, setStarting] = createSignal(false);
+  const classify = async () => {
+    setStarting(true);
     try {
       const res = await fetch("/api/classify", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `POST /api/classify → ${res.status}`);
       await refetch();
     } catch (e) {
-      setError(`Couldn't start classifying again: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`Couldn't start classifying: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setRetrying(false);
+      setStarting(false);
     }
   };
 
@@ -435,7 +436,7 @@ export function createStore() {
       }
       setJump(target);
     }
-    if (screen() !== s) history.pushState(null, "", s === "briefing" ? "#" : `#${s}`);
+    if (screen() !== s) history.pushState(null, "", s === "walkthrough" ? "#" : `#${s}`);
     setScreenRaw(s);
   };
   const goFlag = (f: FlagItem) => {
@@ -652,8 +653,8 @@ export function createStore() {
     tiered,
     waiting,
     readWithoutTiers: () => setReadUntiered(true),
-    retry,
-    retrying,
+    classify,
+    starting,
     reloading,
     loadNewCommits,
     offline,

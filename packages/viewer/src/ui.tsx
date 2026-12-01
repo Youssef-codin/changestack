@@ -48,7 +48,7 @@ export function TopBar(props: { middle?: JSX.Element; right?: JSX.Element }) {
   const s = useStore();
   return (
     <header class="relative z-20 flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ln px-4 py-3 sm:px-7">
-      <Show when={s.screen() !== "briefing"}>
+      <Show when={s.screen() === "review"}>
         <button
           class="-mr-1 grid size-8 shrink-0 place-items-center rounded-full text-[18px] text-mu shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov hover:text-tx"
           title="Back to the briefing"

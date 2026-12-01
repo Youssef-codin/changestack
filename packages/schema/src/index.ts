@@ -100,8 +100,12 @@ export const PrInfo = z.object({
 });
 export type PrInfo = z.infer<typeof PrInfo>;
 
-/** Where classification stands. The viewer polls while it is `classifying`. */
+/**
+ * Where classification stands. It only runs when the reviewer asks (`idle` until then), since the
+ * walkthrough is the main read and doesn't need it. The viewer polls while it is `classifying`.
+ */
 export const ClassifyStatus = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("idle"), files: z.number(), model: z.string() }),
   z.object({ state: z.literal("classifying"), startedAt: z.string(), files: z.number(), model: z.string(), detail: z.string() }),
   z.object({ state: z.literal("ready"), cached: z.boolean() }),
   z.object({ state: z.literal("error"), message: z.string() }),
@@ -417,7 +421,7 @@ export const Walkthrough = WalkthroughDraft.extend({
 });
 export type Walkthrough = z.infer<typeof Walkthrough>;
 
-/** Where the PR's walkthrough stands. It is only written when the reviewer asks: it is a model call. */
+/** Where the PR's walkthrough stands. It is written when the PR opens, unless cached. */
 export const WalkthroughStatus = z.discriminatedUnion("state", [
   z.object({ state: z.literal("idle"), model: z.string() }),
   z.object({ state: z.literal("writing"), model: z.string(), startedAt: z.string() }),

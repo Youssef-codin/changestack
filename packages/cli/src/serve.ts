@@ -193,13 +193,13 @@ async function handleSubmit(req: Request, state: ReviewState): Promise<Response>
 
 /**
  * Serve the viewer and API for one PR. Tries `port`, then any free port.
- * `retry` starts classification again after it failed; it returns false when there's nothing to retry.
+ * `classify` starts classification: the first time, or again after it failed; it returns false when it can't start.
  * `reload` shows the PR's newest head; it returns false when the head hasn't moved.
  */
 export function startServer(
   state: ReviewState,
   port: number,
-  retry: () => boolean,
+  classify: () => boolean,
   reload: () => Promise<boolean>,
   writeWalkthrough: () => boolean,
 ) {
@@ -248,7 +248,7 @@ export function startServer(
     if (url.pathname === "/api/marks") return handleMarks(req, state);
     if (url.pathname === "/api/classify" && req.method === "POST") {
       if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
-      if (!retry()) return Response.json({ error: `can't classify while ${state.status.state}` }, { status: 409 });
+      if (!classify()) return Response.json({ error: `can't classify while ${state.status.state}` }, { status: 409 });
       return Response.json(state.status);
     }
     // POST /api/reload → load the PR's new commits in place. One at a time; a second click joins the first.

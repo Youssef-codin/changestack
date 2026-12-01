@@ -70,6 +70,7 @@ function Band() {
             <EmptyBand />
           </Match>
           <Match when={verdict()}>{(v) => <VerdictBand verdict={v()} />}</Match>
+          <Match when={s.status()?.state === "idle" && (s.status() as Extract<ClassifyStatus, { state: "idle" }>)}>{(st) => <IdleBand status={st()} />}</Match>
           <Match when={s.status()?.state === "classifying" && (s.status() as Extract<ClassifyStatus, { state: "classifying" }>)}>{(st) => <WorkingBand status={st()} />}</Match>
           <Match when={s.status()?.state === "error" && (s.status() as Extract<ClassifyStatus, { state: "error" }>)}>{(st) => <FailedBand message={st().message} />}</Match>
           <Match when={s.payload.error}>
@@ -238,6 +239,33 @@ function Tags() {
   );
 }
 
+/** Not classified: it only runs when asked, since the walkthrough is the main read. */
+function IdleBand(props: { status: Extract<ClassifyStatus, { state: "idle" }> }) {
+  const s = useStore();
+  return (
+    <div class="grid gap-3">
+      <div class="text-[13px] font-semibold opacity-75">Merge score</div>
+      <div class="text-[40px] leading-none font-semibold tracking-[-.04em] sm:text-[52px]">Not classified yet</div>
+      <p class="m-0 max-w-[70ch] text-lg opacity-85">
+        Classifying sorts {plural(props.status.files, "file")} into tiers, raises flags and gives the merge score. It's one model call with {props.status.model}, kept until the diff changes.
+      </p>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button
+          class="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/85 disabled:opacity-60"
+          disabled={s.starting() || s.offline()}
+          onClick={() => void s.classify()}
+        >
+          <Icon name="neurology" class={`text-[16px] ${s.starting() ? "spin" : ""}`} />
+          {s.starting() ? "Starting…" : "Classify"}
+        </button>
+        <button class="text-sm underline underline-offset-2 opacity-80 hover:opacity-100" onClick={() => s.go("walkthrough")}>
+          Read the walkthrough
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function WorkingBand(props: { status: Extract<ClassifyStatus, { state: "classifying" }> }) {
   const s = useStore();
   const elapsed = () => Math.max(0, Math.round((s.now() - Date.parse(props.status.startedAt)) / 1000));
@@ -277,11 +305,11 @@ function FailedBand(props: { message: string; unreachable?: boolean }) {
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button
             class="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/85 disabled:opacity-60"
-            disabled={s.retrying() || s.offline()}
-            onClick={() => void s.retry()}
+            disabled={s.starting() || s.offline()}
+            onClick={() => void s.classify()}
           >
-            <Icon name="refresh" class={`text-[16px] ${s.retrying() ? "spin" : ""}`} />
-            {s.retrying() ? "Starting…" : "Try again"}
+            <Icon name="refresh" class={`text-[16px] ${s.starting() ? "spin" : ""}`} />
+            {s.starting() ? "Starting…" : "Try again"}
           </button>
           <Show when={s.files().length}>
             <button class="text-sm underline underline-offset-2 opacity-80 hover:opacity-100" onClick={() => s.go("review")}>
@@ -333,7 +361,9 @@ function CheckFirst() {
               ? "No flags. Nothing in the session or the diff asked for a closer look."
               : s.status()?.state === "error"
                 ? "No flags: classification didn't finish. Try again above."
-                : "Flags show here once classification finishes."}
+                : s.status()?.state === "idle"
+                  ? "Flags show here once the PR is classified."
+                  : "Flags show here once classification finishes."}
           </p>
         }
       >
@@ -537,7 +567,7 @@ function ResumeButton() {
 function Features() {
   const s = useStore();
   return (
-    <For each={s.tiered() ? featureGroups(s.model()) : []} fallback={<p class="py-3 text-sm text-mu">Features show here once classification finishes.</p>}>
+    <For each={s.tiered() ? featureGroups(s.model()) : []} fallback={<p class="py-3 text-sm text-mu">{s.status()?.state === "idle" ? "Features show here once the PR is classified." : "Features show here once classification finishes."}</p>}>
       {(g) => (
         <button
           class="grid w-full grid-cols-[24px_1fr] gap-x-2.5 border-b border-ln py-3 text-left hover:[&_b]:text-pkink"
