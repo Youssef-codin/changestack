@@ -867,7 +867,7 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
           const comment = commentPrefix(b.file);
           const dir = b.file.slice(0, b.file.lastIndexOf("/") + 1);
           return (
-            <div class="mx-3 mt-3 overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_var(--color-ln)] last:mb-4">
+            <div class="mx-3 mt-3 overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_var(--color-ln)]">
               <div class="flex items-center gap-2 border-b border-ln bg-(--side-solid) px-3.5 py-2 font-mono text-[12.5px] text-mu">
                 <span class="min-w-0 truncate">
                   {dir}
@@ -896,6 +896,8 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
           );
         }}
       </For>
+      {/* Room below the last block, so it can scroll up to eye level instead of sitting on the window's bottom edge. */}
+      <div class="h-[50vh]" aria-hidden="true" />
     </section>
   );
 }
