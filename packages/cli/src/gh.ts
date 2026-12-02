@@ -138,6 +138,13 @@ export function ensurePrCommits(root: string, pr: PullRequest): string | null {
   return `git couldn't fetch ${still.map((o) => o.slice(0, 7)).join(", ")} from ${remote}: ${fetched.stderr || "unknown error"}`;
 }
 
+/** A file's text at the PR's head, or null when it isn't there (deleted, or the commit can't be fetched). */
+export function headFile(root: string, pr: PullRequest, path: string): string | null {
+  if (ensurePrCommits(root, pr)) return null;
+  const res = git(root, ["cat-file", "blob", `${pr.headRefOid}:${path}`]);
+  return res.ok ? res.stdout : null;
+}
+
 /**
  * The PR's diff from local git, diffed from the merge base the way GitHub does.
  * Fixed prefixes and no external diff, whatever the user's config.

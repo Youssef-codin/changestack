@@ -792,17 +792,58 @@ interface Block {
   end: number;
   /** ctx: a line around the cited ones, shown dimmed so a lone line reads in its statement. */
   rows: { line: DiffLine; ctx: boolean }[];
+  /** The cited ranges whose extra lines the block's top and bottom "more" buttons grow. */
+  upKey: string;
+  downKey: string;
+  canUp: boolean;
+  canDown: boolean;
 }
 
 /** Lines of the diff shown, dimmed, above and below each block. */
 const CONTEXT = 3;
+/** Lines one "more" click adds. */
+const MORE = 10;
+
+/** Extra lines asked for around one cited range, keyed `file:start`. */
+type More = Record<string, { up: number; down: number }>;
+
+/**
+ * The file as one run of rows: the diff's lines with the unchanged lines between, before and after
+ * its hunks filled in from the head file, so a block can grow past its hunk. Without the file text,
+ * the diff's lines as they are, hunk headers and all.
+ */
+function withFile(lines: DiffLine[], text: string[] | null): DiffLine[] {
+  if (!text) return lines;
+  const out: DiffLine[] = [];
+  let next = 1;
+  let delta = 0;
+  const fill = (upto: number) => {
+    for (; next < upto && next <= text.length; next++) out.push({ kind: "ctx", oldNo: next - delta, newNo: next, text: text[next - 1]! });
+  };
+  for (const l of lines) {
+    if (l.kind === "hunk") {
+      const m = l.text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+      if (m) {
+        delta = Number(m[2]) - Number(m[1]);
+        fill(Number(m[2]));
+      }
+      continue;
+    }
+    if (l.newNo !== null) next = l.newNo + 1;
+    if (l.kind === "ctx" && l.oldNo !== null && l.newNo !== null) delta = l.newNo - l.oldNo;
+    out.push(l);
+  }
+  fill(text.length + 1);
+  return out;
+}
 
 /**
  * The step's lines as diff rows: each file's ranges merged when close (so their context can't
  * overlap), with the removed lines between them kept and a few lines of context either side,
- * never past the hunk.
+ * plus whatever more was asked for; never past a hunk the file text hasn't filled in. Blocks
+ * grown into each other become one.
  */
-function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[] {
+function blocksFor(step: StepDraft, lines: (file: string) => { rows: DiffLine[]; whole: boolean }, more: More): Block[] {
   const byFile = new Map<string, LineRef[]>();
   for (const r of step.refs) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
   const out: Block[] = [];
@@ -813,7 +854,8 @@ function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[
       if (last && r.start <= last.end + 2 * CONTEXT + 1) last.end = Math.max(last.end, r.end);
       else merged.push({ start: r.start, end: r.end });
     }
-    const all = lines(file);
+    const { rows: all, whole } = lines(file);
+    const spans: { start: number; end: number; lo: number; hi: number; cited: [number, number][]; upKey: string; downKey: string }[] = [];
     for (const m of merged) {
       const from = all.findIndex((l) => l.newNo !== null && l.newNo >= m.start);
       let to = -1;
@@ -821,21 +863,88 @@ function blocksFor(step: StepDraft, lines: (file: string) => DiffLine[]): Block[
         if (l.newNo !== null && l.newNo <= m.end) to = i;
       });
       if (from < 0 || to < from) continue;
+      const key = `${file}:${m.start}`;
+      const extra = more[key] ?? { up: 0, down: 0 };
       let lo = from;
-      for (let n = 0; n < CONTEXT && lo > 0 && all[lo - 1]!.kind !== "hunk"; ) if (all[--lo]!.newNo !== null) n++;
+      for (let n = 0; n < CONTEXT + extra.up && lo > 0 && all[lo - 1]!.kind !== "hunk"; ) if (all[--lo]!.newNo !== null) n++;
       let hi = to;
-      for (let n = 0; n < CONTEXT && hi < all.length - 1 && all[hi + 1]!.kind !== "hunk"; ) if (all[++hi]!.newNo !== null) n++;
-      const rows = all.slice(lo, hi + 1).map((line, i) => ({ line, ctx: lo + i < from || lo + i > to }));
-      out.push({ file, ...m, rows: rows.filter((r) => r.line.kind !== "hunk") });
+      for (let n = 0; n < CONTEXT + extra.down && hi < all.length - 1 && all[hi + 1]!.kind !== "hunk"; ) if (all[++hi]!.newNo !== null) n++;
+      const last = spans.at(-1);
+      if (last && lo <= last.hi + 1) {
+        last.end = m.end;
+        last.hi = Math.max(last.hi, hi);
+        last.cited.push([from, to]);
+        last.downKey = key;
+      } else spans.push({ ...m, lo, hi, cited: [[from, to]], upKey: key, downKey: key });
+    }
+    for (const sp of spans) {
+      const rows = all.slice(sp.lo, sp.hi + 1).map((line, i) => ({ line, ctx: !sp.cited.some(([a, b]) => sp.lo + i >= a && sp.lo + i <= b) }));
+      const firstNew = all.slice(sp.lo).find((l) => l.newNo !== null)?.newNo ?? 1;
+      out.push({
+        file,
+        start: sp.start,
+        end: sp.end,
+        rows: rows.filter((r) => r.line.kind !== "hunk"),
+        upKey: sp.upKey,
+        downKey: sp.downKey,
+        // Unchanged lines above or below that the head file (fetched on the first click) can show.
+        canUp: whole ? sp.lo > 0 : firstNew > 1,
+        canDown: !whole || sp.hi < all.length - 1,
+      });
     }
   }
   return out;
 }
 
+/** Head files fetched to grow blocks, keyed `head:file`: their lines, or null when there's none to fetch. */
+const [texts, setTexts] = createSignal<Record<string, string[] | null | "loading">>({});
+
+async function loadText(head: string, file: string) {
+  const key = `${head}:${file}`;
+  if (key in texts()) return;
+  setTexts((t) => ({ ...t, [key]: "loading" }));
+  let lines: string[] | null = null;
+  try {
+    const res = await fetch(`/api/file?path=${encodeURIComponent(file)}`);
+    if (res.ok) {
+      const body = (await res.json()) as { head: string; text: string };
+      lines = body.text.split("\n");
+      if (lines.at(-1) === "") lines.pop();
+    }
+  } catch {
+    // Offline: the block grows only inside its hunk.
+  }
+  setTexts((t) => ({ ...t, [key]: lines }));
+}
+
 function CodePane(props: { step: StepDraft; lit: Lit }) {
   const s = useStore();
   let pane!: HTMLElement;
-  const blocks = createMemo(() => blocksFor(props.step, (f) => s.files().find((x) => x.file === f)?.lines ?? []));
+  const [more, setMore] = createSignal<More>({});
+  createEffect(on(() => props.step, () => setMore({})));
+  const text = (file: string) => {
+    const t = texts()[`${s.pr()?.headRefOid}:${file}`];
+    return Array.isArray(t) ? t : null;
+  };
+  const blocks = createMemo(() =>
+    blocksFor(
+      props.step,
+      (f) => {
+        const t = text(f);
+        return { rows: withFile(s.files().find((x) => x.file === f)?.lines ?? [], t), whole: t !== null || texts()[`${s.pr()?.headRefOid}:${f}`] === null };
+      },
+      more(),
+    ),
+  );
+  const grow = (b: Block, dir: "up" | "down") => {
+    const head = s.pr()?.headRefOid;
+    if (head) void loadText(head, b.file);
+    const key = dir === "up" ? b.upKey : b.downKey;
+    setMore((m) => {
+      const cur = m[key] ?? { up: 0, down: 0 };
+      return { ...m, [key]: { ...cur, [dir]: cur[dir] + MORE } };
+    });
+  };
   const count = () => blocks().reduce((n, b) => n + b.rows.filter((r) => !r.ctx).length, 0);
   const isLit = (file: string, n: number | null) => n !== null && props.lit.refs.some((r) => r.file === file && n >= r.start && n <= r.end);
   // A new step starts at the top of its code. Before the pin below, so it can't undo that scroll.
@@ -875,6 +984,9 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
                 </span>
                 <span class="ml-auto shrink-0 text-xs">{b.start === b.end ? b.start : `${b.start}–${b.end}`}</span>
               </div>
+              <Show when={b.canUp}>
+                <MoreButton dir="up" file={b.file} onClick={() => grow(b, "up")} />
+              </Show>
               <div class="overflow-x-auto py-1 font-mono text-[13px] leading-6 text-codetx">
                 <For each={b.rows}>
                   {({ line: l, ctx }) => (
@@ -892,6 +1004,9 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
                   )}
                 </For>
               </div>
+              <Show when={b.canDown}>
+                <MoreButton dir="down" file={b.file} onClick={() => grow(b, "down")} />
+              </Show>
             </div>
           );
         }}
@@ -899,6 +1014,23 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
       {/* Room below the last block, so it can scroll up to eye level instead of sitting on the window's bottom edge. */}
       <div class="h-[50vh]" aria-hidden="true" />
     </section>
+  );
+}
+
+/** Grows a block by MORE lines at one end, past its hunk once the head file is fetched. */
+function MoreButton(props: { dir: "up" | "down"; file: string; onClick: () => void }) {
+  const s = useStore();
+  const loading = () => texts()[`${s.pr()?.headRefOid}:${props.file}`] === "loading";
+  return (
+    <button
+      class="flex w-full items-center gap-1.5 border-ln bg-(--side-solid) px-3.5 py-1 text-left text-xs text-mu hover:bg-hov hover:text-tx disabled:opacity-60"
+      classList={{ "border-b": props.dir === "up", "border-t": props.dir === "down" }}
+      disabled={loading()}
+      onClick={() => props.onClick()}
+    >
+      <Icon name={loading() ? "progress_activity" : props.dir === "up" ? "keyboard_arrow_up" : "keyboard_arrow_down"} class={`text-[16px] ${loading() ? "spin" : ""}`} />
+      {MORE} more lines {props.dir === "up" ? "above" : "below"}
+    </button>
   );
 }
 

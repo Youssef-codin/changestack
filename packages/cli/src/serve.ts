@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Chat } from "./chat";
 import { refreshCi } from "./facts";
 import { deleteDraft, loadDrafts, prScope, removeDrafts, upsertDrafts } from "./drafts";
-import { type PullRequest, prHead, type ReviewComment, submitReview } from "./gh";
+import { headFile, type PullRequest, prHead, type ReviewComment, submitReview } from "./gh";
 import { loadMarks, saveMarks } from "./marks";
 
 /** Built viewer location when running from source. Override with CHANGESTACK_VIEWER_DIR. */
@@ -270,6 +270,15 @@ export function startServer(
       if (!isJson(req)) return Response.json({ error: "expected application/json" }, { status: 415 });
       if (!writeWalkthrough()) return Response.json({ error: `can't write a walkthrough while ${state.walkthrough.state}` }, { status: 409 });
       return Response.json(state.walkthrough);
+    }
+    // GET /api/file?path=… → the text of one of the PR's changed files at its head, for showing more of it than the diff has.
+    if (url.pathname === "/api/file" && req.method === "GET") {
+      const path = url.searchParams.get("path") ?? "";
+      // Only files the diff touches: this serves what the PR changed, not the whole repository.
+      if (!path || !state.diff.includes(`\n+++ b/${path}\n`)) return Response.json({ error: "not in this diff" }, { status: 404 });
+      const text = headFile(state.root, state.pr, path);
+      if (text === null) return Response.json({ error: "not at the head" }, { status: 404 });
+      return Response.json({ head: state.pr.headRefOid, text });
     }
     if (url.pathname === "/api/drafts" || url.pathname.startsWith("/api/drafts/")) return handleDrafts(req, url, state);
     if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) return handleChat(req, url, state);
