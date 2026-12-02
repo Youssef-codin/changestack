@@ -383,6 +383,45 @@ export const ExampleTable = z.object({
 });
 export type ExampleTable = z.infer<typeof ExampleTable>;
 
+const SchemaChange = z.enum(["added", "changed", "removed", "unchanged"]);
+
+export const SchemaDiagram = z.object({
+  tables: z
+    .array(
+      z.object({
+        name: z.string().describe("As spelled in the code, without quotes or schema prefix"),
+        change: SchemaChange.describe("unchanged for a table shown only because a changed one points at it"),
+        columns: z
+          .array(
+            z.object({
+              name: z.string(),
+              type: z.string().describe("Short, as written: uuid, text, timestamptz, int, jsonb"),
+              key: z.enum(["pk", "fk", "unique", "none"]),
+              nullable: z.boolean(),
+              change: SchemaChange,
+              note: z.string().nullable().describe("A default, check or generated value worth knowing, at most ~6 words, or null"),
+              refs: z.array(LineRef),
+            }),
+          )
+          .describe("A new table: all its columns. Otherwise every added, changed or removed column, plus the keys and columns the relations use"),
+        rules: z
+          .array(z.object({ text: z.string().describe("An index, constraint or trigger, at most ~10 words, e.g. \"unique userId where type = user.created\""), refs: z.array(LineRef) }))
+          .describe("Indexes, constraints and triggers on this table that the PR adds or changes"),
+        refs: z.array(LineRef),
+      }),
+    )
+    .describe("1 to 8 tables"),
+  relations: z.array(
+    z.object({
+      from: z.string().describe("table.column holding the reference"),
+      to: z.string().describe("table.column it points at"),
+      note: z.string().nullable().describe("e.g. \"on delete cascade\", or null"),
+      refs: z.array(LineRef),
+    }),
+  ),
+});
+export type SchemaDiagram = z.infer<typeof SchemaDiagram>;
+
 export const StepDraft = z.object({
   title: z.string().describe("2 to 5 words, as the user would name the behaviour, e.g. \"Crediting the account\""),
   kind: StepKind,
@@ -392,6 +431,7 @@ export const StepDraft = z.object({
   sequence: SequenceDiagram.nullable().describe("A flow between actors; required for a money step that writes, showing begin, each write and commit"),
   states: StateDiagram.nullable(),
   example: ExampleTable.nullable(),
+  schema: SchemaDiagram.nullable().describe("Tables, columns, keys and relations a step creates or changes"),
 });
 export type StepDraft = z.infer<typeof StepDraft>;
 

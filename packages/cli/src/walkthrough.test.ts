@@ -31,6 +31,7 @@ const step = (refs: StepDraft["refs"], pseudo: StepDraft["refs"] = []): StepDraf
   sequence: null,
   states: null,
   example: null,
+  schema: null,
 });
 
 describe("numberDiff", () => {

@@ -1,4 +1,4 @@
-import type { ExampleTable, LineRef, PseudoLine, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
+import type { ExampleTable, LineRef, PseudoLine, SchemaDiagram, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
 import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { AskButton, CHAT_W, ChatPanel } from "./Chat";
 import type { DiffLine } from "./diff";
@@ -25,8 +25,8 @@ const KIND: Record<StepKind, { label: string; icon: IconName; color: string }> =
   other: { label: "Other", icon: "category", color: "var(--color-generated)" },
 };
 
-type View = "pseudo" | "sequence" | "states" | "example";
-const VIEW_NAME: Record<View, string> = { pseudo: "Pseudocode", sequence: "Sequence", states: "Statuses", example: "Example" };
+type View = "pseudo" | "sequence" | "states" | "example" | "schema";
+const VIEW_NAME: Record<View, string> = { pseudo: "Pseudocode", sequence: "Sequence", states: "Statuses", example: "Example", schema: "Schema" };
 
 const base = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 const refLabel = (refs: LineRef[]) =>
@@ -314,14 +314,15 @@ function StepBar(props: { step: StepDraft; index: number; count: number; done: b
 
 function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l: Lit) => void }) {
   const views = (): View[] =>
-    (["pseudo", "sequence", "states", "example"] as View[]).filter((v) => v === "pseudo" || props.step[v] !== null);
+    // `!= null`: walkthroughs cached before a view existed don't have its field.
+    (["pseudo", "schema", "sequence", "states", "example"] as View[]).filter((v) => v === "pseudo" || props.step[v] != null);
   const [picked, setPicked] = createSignal<Record<number, View>>({});
   const view = () => {
     const p = picked()[props.index];
     if (p && views().includes(p)) return p;
-    // Money reads best as numbers, a flow as its sequence, statuses as their diagram.
+    // Money reads best as numbers, a flow as its sequence, statuses as their diagram, storage as its tables.
     const k = props.step.kind;
-    const pref: View[] = k === "money" ? ["example", "sequence"] : k === "states" ? ["states"] : k === "flow" ? ["sequence"] : [];
+    const pref: View[] = k === "money" ? ["example", "sequence"] : k === "states" ? ["states"] : k === "flow" ? ["sequence"] : k === "data" ? ["schema"] : [];
     return pref.find((v) => views().includes(v)) ?? "pseudo";
   };
   /** Hover lights a view element's lines; click pins them (click again to unpin). */
@@ -370,6 +371,7 @@ function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l:
           <Match when={view() === "sequence" && props.step.sequence}>{(d) => <Sequence d={d()} link={link} />}</Match>
           <Match when={view() === "states" && props.step.states}>{(d) => <States d={d()} link={link} />}</Match>
           <Match when={view() === "example" && props.step.example}>{(d) => <Example d={d()} link={link} />}</Match>
+          <Match when={view() === "schema" && props.step.schema}>{(d) => <Schema d={d()} link={link} />}</Match>
         </Switch>
       </div>
     </section>
@@ -780,6 +782,188 @@ function Example(props: { d: ExampleTable; link: Link }) {
       <Show when={props.d.note}>
         <figcaption class="mt-3 max-w-[80ch] text-[12.5px] text-mu">{props.d.note}</figcaption>
       </Show>
+    </figure>
+  );
+}
+
+/** A table or column name as the diagram matches it: no quotes, no schema prefix, any case. */
+const sqlName = (n: string) => n.replace(/["`[\]]/g, "").trim().toLowerCase().split(".").pop()!;
+/** `table.column` → its matching key; the table is what's before the last dot. */
+const colKey = (ref: string) => {
+  const i = ref.lastIndexOf(".");
+  return i < 0 ? sqlName(ref) : `${sqlName(ref.slice(0, i))}.${sqlName(ref.slice(i + 1))}`;
+};
+
+const CHANGE_TAG: Record<string, { label: string; cls: string } | undefined> = {
+  added: { label: "new", cls: "bg-add text-addt" },
+  changed: { label: "changed", cls: "bg-pkbg text-pkink" },
+  removed: { label: "removed", cls: "bg-del text-delt" },
+};
+
+/**
+ * The tables a step creates or changes, as cards: each column with its key, type and whether it
+ * can be empty, what the PR did to it marked, and the indexes and triggers below. Foreign keys are
+ * drawn as lines from the column to the one it points at, measured off the laid-out cards.
+ */
+function Schema(props: { d: SchemaDiagram; link: Link }) {
+  let fig!: HTMLDivElement;
+  const [lines, setLines] = createSignal<{ i: number; d: string; ex: number; ey: number }[]>([]);
+  const [size, setSize] = createSignal({ w: 0, h: 0 });
+  const target = (ref: string) => {
+    const key = colKey(ref);
+    return fig.querySelector<HTMLElement>(`[data-col="${CSS.escape(key)}"]`) ?? fig.querySelector<HTMLElement>(`[data-table="${CSS.escape(key.split(".")[0]!)}"] > :first-child`);
+  };
+  const measure = () => {
+    if (!fig) return;
+    const box = fig.getBoundingClientRect();
+    setSize({ w: fig.scrollWidth, h: fig.scrollHeight });
+    const out: { i: number; d: string; ex: number; ey: number }[] = [];
+    props.d.relations.forEach((r, i) => {
+      const a = target(r.from);
+      const b = target(r.to);
+      if (!a || !b) return;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const ay = ra.top + ra.height / 2 - box.top;
+      const by = rb.top + rb.height / 2 - box.top;
+      let sx: number, ex: number, c1: number, c2: number;
+      if (rb.left >= ra.right) [sx, ex, c1, c2] = [ra.right, rb.left, 1, -1];
+      else if (rb.right <= ra.left) [sx, ex, c1, c2] = [ra.left, rb.right, -1, 1];
+      else {
+        // Same column of cards (or the same table): out of the right side and back in.
+        const edge = Math.max(ra.right, rb.right);
+        [sx, ex, c1, c2] = [ra.right, rb.right, 1, 1];
+        const bulge = edge + 36 - box.left;
+        out.push({ i, d: `M${sx - box.left} ${ay} C ${bulge} ${ay}, ${bulge} ${by}, ${ex - box.left + 6} ${by}`, ex: ex - box.left, ey: by });
+        return;
+      }
+      const s = sx - box.left;
+      const e = ex - box.left;
+      const pull = Math.max(30, Math.abs(e - s) / 2);
+      out.push({ i, d: `M${s} ${ay} C ${s + c1 * pull} ${ay}, ${e + c2 * pull} ${by}, ${e - c2 * 6} ${by}`, ex: e, ey: by });
+    });
+    setLines(out);
+  };
+  onMount(() => {
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(fig);
+    onCleanup(() => ro.disconnect());
+  });
+  createEffect(on(() => props.d, () => requestAnimationFrame(measure)));
+  /** Whether a relation's column is a real foreign key, rather than an id kept without one. */
+  const isFk = (ref: string) => props.d.tables.some((t) => t.columns.some((c) => c.key === "fk" && `${sqlName(t.name)}.${sqlName(c.name)}` === colKey(ref)));
+  const fkTo = (table: string, col: string) => props.d.relations.find((r) => colKey(r.from) === `${sqlName(table)}.${sqlName(col)}`);
+  return (
+    <figure class="m-0">
+      <div ref={fig} class="relative flex flex-wrap items-start gap-x-20 gap-y-8 pr-10 pb-2">
+        <svg class="walk-diag pointer-events-none absolute top-0 left-0" width={size().w} height={size().h} aria-hidden="true">
+          <defs>
+            <marker id="sc-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-mu)" }} />
+            </marker>
+          </defs>
+          <For each={lines()}>
+            {(l) => {
+              const r = props.d.relations[l.i]!;
+              return (
+                <g class="sc-rel" classList={{ soft: !isFk(r.from) }} style={{ "pointer-events": "auto" }} tabIndex={r.refs.length ? 0 : undefined} {...(r.refs.length ? props.link(`rel${l.i}`, r.refs) : {})}>
+                  <title>{`${r.from} → ${r.to}${r.note ? ` (${r.note})` : ""}`}</title>
+                  <path class="hit" d={l.d} />
+                  <path class="l" d={l.d} marker-end="url(#sc-a)" />
+                </g>
+              );
+            }}
+          </For>
+        </svg>
+        <For each={props.d.tables}>
+          {(t, ti) => (
+            <div
+              data-table={sqlName(t.name)}
+              class="relative w-[300px] max-w-full overflow-hidden rounded-xl bg-code text-[13px] shadow-[inset_0_0_0_1px_var(--color-ln)]"
+              classList={{ "opacity-60": t.change === "removed" }}
+            >
+              <div
+                class="flex items-center gap-2 border-b border-ln bg-(--side-solid) px-3 py-2"
+                classList={{ "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg": t.refs.length > 0 }}
+                tabIndex={t.refs.length ? 0 : undefined}
+                {...(t.refs.length ? props.link(`tb${ti()}`, t.refs) : {})}
+              >
+                <Icon name="table" class="text-[15px] text-mu" />
+                <b class="min-w-0 truncate font-mono font-semibold" classList={{ "line-through": t.change === "removed" }}>{t.name}</b>
+                <Show when={CHANGE_TAG[t.change]}>{(c) => <span class={`ml-auto shrink-0 rounded-full px-2 text-[11px] leading-5 font-semibold ${c().cls}`}>{c().label}</span>}</Show>
+              </div>
+              <For each={t.columns}>
+                {(c, ci) => {
+                  const fk = () => (c.key === "fk" ? fkTo(t.name, c.name) : undefined);
+                  return (
+                    <div
+                      data-col={`${sqlName(t.name)}.${sqlName(c.name)}`}
+                      class="relative grid grid-cols-[18px_minmax(0,1fr)_auto] items-baseline gap-x-2 px-3 py-[5px]"
+                      classList={{
+                        // In a new table every column is new; the card's tag says so once.
+                        "bg-add": c.change === "added" && t.change !== "added",
+                        "bg-del": c.change === "removed",
+                        "before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-pk before:content-['']": c.change === "changed",
+                        "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg": c.refs.length > 0,
+                      }}
+                      tabIndex={c.refs.length ? 0 : undefined}
+                      {...(c.refs.length ? props.link(`c${ti()}.${ci()}`, c.refs) : {})}
+                    >
+                      <span class="self-center text-[14px] text-mu" title={c.key === "pk" ? "Primary key" : c.key === "fk" ? "Foreign key" : c.key === "unique" ? "Unique" : undefined}>
+                        <Switch>
+                          <Match when={c.key === "pk"}><Icon name="key" class="text-pkink" /></Match>
+                          <Match when={c.key === "fk"}><Icon name="link" /></Match>
+                          <Match when={c.key === "unique"}><Icon name="fingerprint" /></Match>
+                        </Switch>
+                      </span>
+                      <span class="min-w-0 font-mono" classList={{ "line-through text-mu": c.change === "removed", "font-semibold": c.key === "pk" }}>
+                        {c.name}
+                        <Show when={c.nullable}><span class="text-mu">?</span></Show>
+                      </span>
+                      <span class="font-mono text-[12px] text-mu">{c.type}</span>
+                      <Show when={fk() || c.note}>
+                        <span class="col-start-2 col-end-4 text-[11.5px] leading-snug text-mu">
+                          <Show when={fk()}>{(r) => <span class="font-mono">→ {r().to}{r().note ? ` · ${r().note}` : ""}</span>}</Show>
+                          <Show when={fk() && c.note}> · </Show>
+                          {c.note}
+                        </span>
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
+              <Show when={t.rules.length}>
+                <div class="border-t border-ln py-1">
+                  <For each={t.rules}>
+                    {(r, ri) => (
+                      <div
+                        class="flex items-baseline gap-2 px-3 py-[3px] text-[12px] text-mu"
+                        classList={{ "cursor-pointer hover:bg-pkbg hover:text-tx data-[on]:bg-pkbg data-[on]:text-tx": r.refs.length > 0 }}
+                        tabIndex={r.refs.length ? 0 : undefined}
+                        {...(r.refs.length ? props.link(`r${ti()}.${ri()}`, r.refs) : {})}
+                      >
+                        <Icon name="bolt" class="shrink-0 self-center text-[13px]" />
+                        <span class="min-w-0">{rich(r.text)}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+      <figcaption class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-mu">
+        <span class="inline-flex items-center gap-1"><Icon name="key" class="text-[14px] text-pkink" />primary key</span>
+        <span class="inline-flex items-center gap-1"><Icon name="link" class="text-[14px]" />foreign key</span>
+        <span class="inline-flex items-center gap-1"><Icon name="fingerprint" class="text-[14px]" />unique</span>
+        <span class="inline-flex items-center gap-1"><Icon name="bolt" class="text-[14px]" />index, constraint or trigger</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block w-5 border-t-[1.5px] border-dashed border-mu" />refers to, no foreign key</span>
+        <span><span class="font-mono">?</span> can be empty</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block size-3 rounded-sm bg-add" />new</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block h-3 w-[3px] bg-pk" />changed</span>
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block size-3 rounded-sm bg-del" />removed</span>
+      </figcaption>
     </figure>
   );
 }

@@ -551,6 +551,22 @@ details.fold:not([open])::details-content {
 .walk-diag .seq-msg:is(:hover, :focus-visible, [data-on]) .numt {
   fill: var(--color-ink);
 }
+.walk-diag .sc-rel {
+  cursor: pointer;
+  outline: none;
+}
+.walk-diag .sc-rel .l {
+  stroke: var(--color-mu);
+  stroke-width: 1.4;
+  fill: none;
+}
+.walk-diag .sc-rel.soft .l {
+  stroke-dasharray: 5 4;
+}
+.walk-diag .sc-rel:is(:hover, :focus-visible, [data-on]) .l {
+  stroke: var(--color-pk);
+  stroke-width: 2;
+}
 .walk-diag .st-node rect {
   fill: var(--color-sf);
   stroke: var(--color-tline);

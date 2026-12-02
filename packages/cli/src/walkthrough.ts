@@ -8,14 +8,14 @@ import { walkthroughCachePath } from "./paths";
 
 /**
  * The walkthrough: the PR as a few steps a reviewer reads in order, each pairing a view
- * (pseudocode, a sequence or state diagram, an example table) with the exact lines it describes.
+ * (pseudocode, a sequence, state or schema diagram, an example table) with the exact lines it describes.
  * Unlike the classifier, the model gets the whole diff, numbered, because every line of every
  * view must point at real code. Those pointers are checked against the diff before anything is
  * shown: a reference outside the diff is clamped to the hunk it overlaps or dropped.
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "4";
+const PROMPT_VERSION = "5";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -43,6 +43,7 @@ For each step:
 - sequence: for a flow where 2 or more actors talk (the caller, this service, the database, an external API), and always for a money step that writes balances, ledger rows or payments, even when it also has an example table. At most 14 messages, in order. Use reply for responses. Show every branch the pseudocode has that talks to someone: give the messages on one path a branch label ("If it already has a payment", then "Otherwise"). When money moves or several writes must happen together, show the transaction as its own messages (begin, each write, commit) instead of one arrow for all of it.
 - states: only when the code sets a status field. Take transitions from the code's guarded updates; an event that is handled but leaves the status as it is is a transition from a state to itself. When the session, a spec in the session or the code (a status value nothing sets) shows a state or transition that should exist but isn't built, include it with built=false; don't leave it only in the purpose.
 - example: only where concrete numbers make the behaviour checkable, mostly money or quantities: 3 to 6 rows of realistic cases, with before → after values. For money, cover the first time, a repeat of the same request, two at once, and a failure halfway, and show every account the money moves between, not only the customer's. Each row cites the lines that produce it.
+- schema: for a step that creates or changes tables (migrations, schema SQL, ORM models). Every table the step creates or changes. A new table lists all its columns; a changed one its added, changed and removed columns and the keys and columns its relations use. Add an unchanged table only when a changed one points at it or a trigger watches it. Put indexes, unique constraints and triggers the PR adds in that table's rules. A relation for every foreign key or column that refers to another table's row. Cite each table, column, rule and relation's own lines.
 - Leave a view null when it doesn't fit. Most steps need only pseudocode, but a money step that moves money has both a sequence (the transaction) and an example (the numbers): the table shows what the balances become, the sequence shows which writes make them so and that they commit together.
 
 Line references:
@@ -176,6 +177,15 @@ export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepD
       sequence: s.sequence && { ...s.sequence, messages: s.sequence.messages.map((m) => ({ ...m, refs: fix(m.refs) })) },
       states: s.states && { ...s.states, transitions: s.states.transitions.map((t) => ({ ...t, refs: fix(t.refs) })) },
       example: s.example && { ...s.example, rows: s.example.rows.map((r) => ({ ...r, refs: fix(r.refs) })) },
+      schema: s.schema && {
+        tables: s.schema.tables.map((t) => ({
+          ...t,
+          refs: fix(t.refs),
+          columns: t.columns.map((c) => ({ ...c, refs: fix(c.refs) })),
+          rules: t.rules.map((r) => ({ ...r, refs: fix(r.refs) })),
+        })),
+        relations: s.schema.relations.map((r) => ({ ...r, refs: fix(r.refs) })),
+      },
     };
     const cited = [...step.refs, ...step.pseudocode.flatMap((l) => l.refs)];
     if (!cited.length) {
