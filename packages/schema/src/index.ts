@@ -153,6 +153,9 @@ export const BriefingFacts = z.object({
 export type BriefingFacts = z.infer<typeof BriefingFacts>;
 
 /**
+ * A comment from a review tool, shown in the Context margin beside the code. `source` says
+ * which: CodeRabbit's review on GitHub, or a local analyzer (fallow) run on the PR's head.
+ *
  * A CodeRabbit review comment, cleaned for the Context margin: its badges, title and prose,
  * without the collapsed analysis, suggestion and agent-prompt blocks (those stay on GitHub).
  * `line` is the new-file line (old-file for `side: "old"`), or null for a whole-file or
@@ -161,6 +164,7 @@ export type BriefingFacts = z.infer<typeof BriefingFacts>;
  */
 export const CodeRabbitComment = z.object({
   id: z.string(),
+  source: z.enum(["coderabbit", "fallow"]).default("coderabbit"),
   file: z.string().nullable(),
   side: z.enum(["old", "new"]),
   line: z.number().int().positive().nullable(),
@@ -172,7 +176,8 @@ export const CodeRabbitComment = z.object({
   title: z.string(),
   /** Markdown prose: paragraphs, lists, `code` and fenced blocks. */
   body: z.string(),
-  url: z.string(),
+  /** The comment on GitHub; null for a local analyzer's finding, which lives nowhere else. */
+  url: z.string().nullable(),
   createdAt: z.string(),
   /** The thread is resolved on GitHub. */
   resolved: z.boolean(),
@@ -191,7 +196,10 @@ export const ReviewPayload = z.object({
   diff: z.string(),
   /** Null until gathered, a second or so after startup. */
   facts: BriefingFacts.nullable(),
-  /** CodeRabbit's comments on the PR, fetched at startup; empty when it hasn't reviewed (or gh failed). */
+  /**
+   * CodeRabbit's comments on the PR, fetched at startup, then what the repo's own analyzers
+   * (fallow) found that the PR introduces; empty when neither had anything.
+   */
   coderabbit: z.array(CodeRabbitComment),
 });
 export type ReviewPayload = z.infer<typeof ReviewPayload>;

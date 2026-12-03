@@ -13,6 +13,7 @@ import {
   type FlagItem,
   loadJson,
   type Model,
+  noteSource,
   type RabbitItem,
   readingOrder,
   type ReviewFile,
@@ -387,7 +388,7 @@ export function createStore() {
     if (flag.file) replyOn(flag.file, "new", flag.placed ? flag.line : null, flag.id, `${flag.note} `);
   };
   const replyToRabbit = (c: RabbitItem) => {
-    if (c.file) replyOn(c.file, c.side, c.placed ? c.line : null, c.id, `CodeRabbit: ${c.title}. `);
+    if (c.file) replyOn(c.file, c.side, c.placed ? c.line : null, c.id, `${noteSource(c).name}: ${c.title}. `);
   };
   const editDraft = (d: Draft) =>
     openComposer({ file: d.file, side: d.side, line: d.line, lineText: d.lineText, editingId: d.id, replyTo: null }, d.body);
@@ -445,7 +446,7 @@ export function createStore() {
   };
   /** A comment on a file outside the diff, or on the whole PR, opens on GitHub instead. */
   const goRabbit = (c: RabbitItem) => {
-    if (!c.file || !model().files.some((f) => f.file === c.file)) return void window.open(c.url, "_blank", "noopener");
+    if (!c.file || !model().files.some((f) => f.file === c.file)) return void (c.url && window.open(c.url, "_blank", "noopener"));
     go("review", { file: c.file, side: c.side, line: c.placed ? c.line : null });
   };
   const goDraft = (d: Draft) => go("review", { file: d.file, side: d.side, line: d.status === "active" ? d.line : null });

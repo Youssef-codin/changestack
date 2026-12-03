@@ -4,6 +4,7 @@ import { Chat } from "./chat";
 import { classify, diffHash, loadCached } from "./classify";
 import { gatherFacts } from "./facts";
 import { coderabbitComments } from "./coderabbit";
+import { fallowFindings } from "./fallow";
 import { describePr, parsePrTarget, type PullRequest, prDiff, resolvePr, viewPr } from "./gh";
 import { type FileDiff, splitDiff } from "./git";
 import { configuredModel, getHarness } from "./harness";
@@ -38,6 +39,9 @@ function flagValue(args: string[], name: string): string | undefined {
   args.splice(i, 2);
   return v;
 }
+
+/** How long opening a PR waits for fallow before showing it without fallow's findings. */
+const FALLOW_WAIT_MS = 20_000;
 
 /** The one command: pick the PR, serve it straight away, write the walkthrough in the background unless cached. */
 async function openPr(args: string[]): Promise<void> {
@@ -120,13 +124,23 @@ async function openPr(args: string[]): Promise<void> {
     });
     const diff = prDiff(root, next);
     const nextFiles = splitDiff(diff);
+    // The repo's own analyzer, if it uses one. Waited for briefly: the viewer builds its notes once
+    // per head, so a late answer would only show after a reload (it's cached by then).
+    const fallow = fallowFindings(root, next, nextFiles.filter((f) => f.status !== "deleted").map((f) => f.file)).catch((err) => {
+      console.error(`changestack: couldn't run fallow: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    });
+    const fallowSoon = Promise.race([fallow, Bun.sleep(FALLOW_WAIT_MS).then(() => null)]);
     const nextHash = diffHash(diff);
     const cached = refresh ? null : loadCached(root, next.number, nextHash);
     const nextWalkHash = walkthroughHash(diff);
     const walk = refresh ? null : loadWalkthrough(root, next.number, nextWalkHash);
     console.error(`changestack: ${describePr(next)}`);
     console.error(`changestack: ${next.url} @ ${next.headRefOid.slice(0, 7)}, ${nextFiles.length} file(s) changed`);
-    const comments = await coderabbit;
+    const rabbit = await coderabbit;
+    const found = await fallowSoon;
+    if (found === null) console.error(`changestack: fallow is still running; its findings show after the next reload`);
+    const comments = [...rabbit, ...(found ?? [])];
     if (mine !== gen) return;
     files = nextFiles;
     hash = nextHash;
@@ -140,7 +154,8 @@ async function openPr(args: string[]): Promise<void> {
       walkthrough: walk ? { state: "ready", walkthrough: walk } : { state: "idle", model: walkthroughModel() },
       status: cached ? { state: "ready", cached: true } : files.length === 0 ? { state: "error", message: "This PR has no file changes to classify." } : idle(files.length),
     } satisfies Partial<ReviewState>);
-    if (comments.length) console.error(`changestack: ${comments.length} CodeRabbit comment(s)`);
+    if (rabbit.length) console.error(`changestack: ${rabbit.length} CodeRabbit comment(s)`);
+    if (found?.length) console.error(`changestack: ${found.length} fallow finding(s) the PR introduces`);
     if (cached) console.error("changestack: using cached classification");
     if (walk) console.error("changestack: using cached walkthrough");
     // Not cached with the annotation: CI moves, and new sessions may have run tests since.

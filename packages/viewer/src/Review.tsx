@@ -12,7 +12,7 @@ import { commentPrefix, highlight } from "./highlight";
 import { type OutlineItem, outlineOf } from "./outline";
 import { DefPeek, defClick, defHover, defLeave } from "./GoToDef";
 import { Icon } from "./icons";
-import { COLLAPSED_BY_DEFAULT, FLAG_ICON, type FlagItem, featureGroups, flagColor, type Group, LINE_H, OTHER, RABBIT_ICON, type RabbitItem, type ReviewFile, rabbitColor, rowIndex, tierGroups } from "./model";
+import { COLLAPSED_BY_DEFAULT, FLAG_ICON, type FlagItem, featureGroups, flagColor, type Group, LINE_H, OTHER, NOTE_SOURCES, noteSource, type RabbitItem, type ReviewFile, rowIndex, tierGroups } from "./model";
 import { ComposerNote, DraftNote, FlagNote, RabbitNote } from "./notes";
 import { openMenu } from "./Menu";
 import { LINE_CAP, type Store, useStore } from "./store";
@@ -538,13 +538,15 @@ function Rail() {
           </Fold>
         </div>
       </Show>
-      <Show when={s.model().rabbit.length}>
-        <div class="scroll-quiet max-h-[22vh] overflow-auto border-t border-ln pt-1 pr-3.5 pb-2.5 pl-[18px]">
-          <Fold summary={<GroupHead icon={<Icon name={RABBIT_ICON} class="text-[16px]" />} label="CodeRabbit" count={`${s.openRabbit().length} open`} />}>
-            <For each={s.model().rabbit}>{(c) => <RabbitJump comment={c} />}</For>
-          </Fold>
-        </div>
-      </Show>
+      <For each={Object.entries(NOTE_SOURCES).filter(([k]) => s.model().rabbit.some((c) => c.source === k))}>
+        {([k, src]) => (
+          <div class="scroll-quiet max-h-[22vh] overflow-auto border-t border-ln pt-1 pr-3.5 pb-2.5 pl-[18px]">
+            <Fold summary={<GroupHead icon={<Icon name={src.icon} class="text-[16px]" />} label={src.name} count={`${s.openRabbit().filter((c) => c.source === k).length} open`} />}>
+              <For each={s.model().rabbit.filter((c) => c.source === k)}>{(c) => <RabbitJump comment={c} />}</For>
+            </Fold>
+          </div>
+        )}
+      </For>
       <Show when={s.drafts().length}>
         <div class="scroll-quiet fade-in max-h-[30vh] overflow-auto border-t border-ln pt-1 pr-3.5 pb-2.5 pl-[18px]">
           <Fold summary={<GroupHead icon={<Icon name="edit_note" class="text-[16px]" />} label="Your drafts" count={String(s.drafts().length)} />}>
@@ -643,7 +645,12 @@ function FileRow(props: { file: ReviewFile }) {
   const f = props.file;
   const done = () => s.reviewed().has(f.file);
   const drafts = () => s.draftsByFile().get(f.file)?.length ?? 0;
-  const rabbit = () => f.rabbit.filter((c) => !s.rabbitDone(c)).length;
+  /** Open tool comments on this file, per source. */
+  const rabbit = () => {
+    const n = new Map<RabbitItem["source"], number>();
+    for (const c of f.rabbit) if (!s.rabbitDone(c)) n.set(c.source, (n.get(c.source) ?? 0) + 1);
+    return [...n];
+  };
   const kinds = () => {
     const seen = new Map<string, boolean>();
     for (const fl of f.flags) seen.set(fl.kind, (seen.get(fl.kind) ?? true) && s.resolved().has(fl.id));
@@ -709,12 +716,14 @@ function FileRow(props: { file: ReviewFile }) {
             {drafts()}
           </span>
         </Show>
-        <Show when={rabbit()}>
-          <span class="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-(--color-rabbit)" title={`${plural(rabbit(), "open CodeRabbit comment")}`}>
-            <Icon name={RABBIT_ICON} class="text-[14px]" />
-            {rabbit()}
-          </span>
-        </Show>
+        <For each={rabbit()}>
+          {([k, n]) => (
+            <span class="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold" style={{ color: NOTE_SOURCES[k].color }} title={`${plural(n, `open ${NOTE_SOURCES[k].name} comment`)}`}>
+              <Icon name={NOTE_SOURCES[k].icon} class="text-[14px]" />
+              {n}
+            </span>
+          )}
+        </For>
         <For each={kinds()}>{([k, res]) => <FlagIcon kind={k as FlagItem["kind"]} resolved={res} />}</For>
       </span>
     </div>
@@ -773,7 +782,7 @@ function DraftJump(props: { draft: Draft }) {
   );
 }
 
-/** A CodeRabbit comment in the file column: jumps to its line, or opens it on GitHub when its file isn't in the diff. */
+/** A CodeRabbit comment or analyzer finding in the file column: jumps to its line, or opens it on GitHub when its file isn't in the diff. */
 function RabbitJump(props: { comment: RabbitItem }) {
   const s = useStore();
   const c = props.comment;
@@ -784,29 +793,29 @@ function RabbitJump(props: { comment: RabbitItem }) {
     <button
       class="flex w-full min-w-0 items-center gap-2 rounded-full py-[3px] pr-2 pl-1 text-left hover:bg-hov"
       classList={{ "bg-pkbg": !!c.file && s.isCurrent(c.file) }}
-      title={`${c.title}\n${where()}${c.severity ? ` · ${c.severity}` : ""}${inDiff() ? "" : " (opens on GitHub)"}`}
+      title={`${c.title}\n${where()}${c.severity ? ` · ${c.severity}` : ""}${inDiff() || !c.url ? "" : " (opens on GitHub)"}`}
       onClick={() => s.goRabbit(c)}
     >
-      <RabbitIcon done={done()} class="size-[18px] text-[12px]" />
+      <RabbitIcon comment={c} done={done()} class="size-[18px] text-[12px]" />
       <span class="min-w-0 flex-1 truncate text-xs font-medium" classList={{ "strike text-mu": done() }}>
         {c.title}
       </span>
       <small class="shrink-0 font-mono text-[11px] text-mu">{c.line !== null ? c.line : ""}</small>
-      <Show when={!inDiff()}>
+      <Show when={!inDiff() && c.url}>
         <Icon name="open_in_new" class="shrink-0 text-[14px] text-mu" />
       </Show>
     </button>
   );
 }
 
-/** CodeRabbit's round icon; gray with a check once resolved. */
-function RabbitIcon(props: { done?: boolean; class?: string }) {
+/** The comment's source's round icon; gray with a check once resolved. */
+function RabbitIcon(props: { comment: RabbitItem; done?: boolean; class?: string }) {
   return (
     <span
       class={`inline-grid shrink-0 place-items-center rounded-full ${props.done ? "bg-hov text-mu" : "text-onfl"} ${props.class ?? "size-5 text-[13px]"}`}
-      style={props.done ? undefined : { background: rabbitColor }}
+      style={props.done ? undefined : { background: noteSource(props.comment).color }}
     >
-      <Icon name={props.done ? "check" : RABBIT_ICON} />
+      <Icon name={props.done ? "check" : noteSource(props.comment).icon} />
     </span>
   );
 }
@@ -1745,15 +1754,15 @@ function OutlineCard(props: { file: ReviewFile; items: OutlineItem[] }) {
                 {(cr) => (
                   <button
                     class="grid size-4 shrink-0 place-items-center rounded-full text-[11px] text-onfl hover:ring-2 hover:ring-ln"
-                    style={{ background: rabbitColor }}
-                    title={`CodeRabbit, line ${cr().line}: ${cr().title}`}
-                    aria-label={`CodeRabbit comment, line ${cr().line}`}
+                    style={{ background: noteSource(cr()).color }}
+                    title={`${noteSource(cr()).name}, line ${cr().line}: ${cr().title}`}
+                    aria-label={`${noteSource(cr()).name} comment, line ${cr().line}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       s.goRabbit(cr());
                     }}
                   >
-                    <Icon name={RABBIT_ICON} />
+                    <Icon name={noteSource(cr()).icon} />
                   </button>
                 )}
               </Show>
@@ -1781,7 +1790,7 @@ function Marker(props: { item: NoteItem }) {
   const color = () =>
     resolved() ? "var(--color-mu)"
     : it.kind === "flag" ? flagColor(it.flag.kind)
-    : it.kind === "rabbit" ? rabbitColor
+    : it.kind === "rabbit" ? noteSource(it.comment).color
     : it.kind === "composer" ? "var(--color-pk)"
     : "var(--color-tx)";
   const on = () =>
@@ -1791,7 +1800,7 @@ function Marker(props: { item: NoteItem }) {
     : "var(--color-bg)";
   const label = () => {
     const where = it.line === null ? "whole file" : `line ${it.line}`;
-    return it.kind === "flag" ? `${it.flag.kind}, ${where}` : it.kind === "rabbit" ? `CodeRabbit: ${it.comment.title}, ${where}` : it.kind === "draft" ? `Your draft, ${where}` : `New comment, ${where}`;
+    return it.kind === "flag" ? `${it.flag.kind}, ${where}` : it.kind === "rabbit" ? `${noteSource(it.comment).name}: ${it.comment.title}, ${where}` : it.kind === "draft" ? `Your draft, ${where}` : `New comment, ${where}`;
   };
   return (
     <button
@@ -1802,7 +1811,7 @@ function Marker(props: { item: NoteItem }) {
       onClick={() => s.setNotesOpen(true)}
     >
       <span class="absolute top-3 -left-3.5 h-0.5 w-2.5 rounded-sm" style={{ background: color() }} />
-      <Icon name={resolved() ? "check" : it.kind === "flag" ? FLAG_ICON[it.flag.kind] : it.kind === "rabbit" ? RABBIT_ICON : it.kind === "draft" ? "edit_note" : "add_comment"} />
+      <Icon name={resolved() ? "check" : it.kind === "flag" ? FLAG_ICON[it.flag.kind] : it.kind === "rabbit" ? noteSource(it.comment).icon : it.kind === "draft" ? "edit_note" : "add_comment"} />
     </button>
   );
 }

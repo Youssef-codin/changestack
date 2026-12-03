@@ -36,13 +36,17 @@ export interface FlagItem extends Flag {
   placed: boolean;
 }
 
-/** A CodeRabbit comment as the viewer tracks it. `placed` is false when its line isn't in the diff (outdated, whole-file, outside the diff), so it sits at the top of the file. */
+/** A CodeRabbit comment (or an analyzer's finding: see `source`) as the viewer tracks it. `placed` is false when its line isn't in the diff (outdated, whole-file, outside the diff), so it sits at the top of the file. */
 export interface RabbitItem extends CodeRabbitComment {
   placed: boolean;
 }
 
-export const RABBIT_ICON: IconName = "cruelty_free";
-export const rabbitColor = "var(--color-rabbit)";
+/** Who wrote a tool comment: CodeRabbit on GitHub, or the repo's own analyzer run locally. */
+export const NOTE_SOURCES: Record<CodeRabbitComment["source"], { name: string; icon: IconName; color: string }> = {
+  coderabbit: { name: "CodeRabbit", icon: "cruelty_free", color: "var(--color-rabbit)" },
+  fallow: { name: "fallow", icon: "grass", color: "var(--color-fallow)" },
+};
+export const noteSource = (c: Pick<CodeRabbitComment, "source">) => NOTE_SOURCES[c.source ?? "coderabbit"];
 
 export interface ReviewFile extends ParsedFile {
   tier: Tier;

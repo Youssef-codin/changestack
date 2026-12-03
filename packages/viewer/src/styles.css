@@ -55,6 +55,8 @@
   --color-uncertain: light-dark(#c2255c, #f06595);
   /* CodeRabbit's comments: their own hue, apart from tiers and flags. */
   --color-rabbit: light-dark(#7048e8, #9775fa);
+  /* fallow's findings: likewise. */
+  --color-fallow: light-dark(#5c7f1a, #a3c95a);
   --color-onfl: light-dark(#ffffff, #1b1d26);
 }
 

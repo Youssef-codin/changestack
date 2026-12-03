@@ -58,6 +58,10 @@ What to check first:
 
 If [CodeRabbit](https://coderabbit.ai) has reviewed the PR, its comments show in the Context margin beside their lines, with their own icon and color. Comments on a whole file, outdated ones, and the "outside diff range" ones from its review bodies sit at the top of the file; ones on files outside the diff open on GitHub. They're read once with `gh api` when changestack starts. Threads resolved on GitHub show as resolved. **Resolve** and **Reply as draft** work as they do for flags, and change nothing on GitHub until you submit.
 
+### fallow
+
+If the repo uses [fallow](https://github.com/fallow-rs/fallow) (a `.fallowrc.json(c)` or `fallow.toml`, or `fallow` in `package.json`) and it's installed (`node_modules/.bin/fallow` or on `PATH`), changestack runs `fallow audit` against the PR and shows what the PR *introduces* (complexity, duplication, dead code) beside the code, the same way as CodeRabbit's comments; findings the PR inherited are left out. fallow runs in a worktree of the PR's head under `.git/changestack/worktree`, so your checkout is never touched, and its results are cached per head. Opening waits up to 20 seconds for it; a slower first run shows after the next reload.
+
 ### Walkthrough
 
 The page opens on the walkthrough (the Briefing is a click on the logo, Review is **Diff** in the top bar). It shows the PR as 3 to 8 steps, one per behaviour a reviewer has to sign off: a contract, a flow across services, access, status changes, money, data. Each step says what it's for and shows a view beside the exact lines it describes: pseudocode where every line cites the lines it translates, and where they fit a sequence diagram (with a band per branch), a state diagram (transitions that move money in green, ones the code lacks dashed) or a table of example numbers. Hover anything in the view to light its lines in the code; click to pin them. The steps sit in a rail of numbered dots that opens on hover; `j`/`k` move between steps, `r` marks one reviewed, and the chat button on a pseudocode line asks about just its lines.

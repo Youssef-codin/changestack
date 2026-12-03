@@ -1,6 +1,6 @@
 import { createSignal, type JSX, onCleanup, Show } from "solid-js";
 import { Icon } from "./icons";
-import { FLAG_ICON, type FlagItem, flagColor, RABBIT_ICON, type RabbitItem, rabbitColor } from "./model";
+import { FLAG_ICON, type FlagItem, flagColor, noteSource, type RabbitItem } from "./model";
 import { Prose } from "./prose";
 import { useStore } from "./store";
 import { plural } from "./ui";
@@ -90,19 +90,24 @@ export function RabbitNote(props: { comment: RabbitItem }) {
   });
   onCleanup(() => ro.disconnect());
   const clamp = (el: HTMLDivElement) => ro.observe(el);
+  const src = noteSource(c);
   const title = (
     <>
-      CodeRabbit
+      {src.name}
       <Show when={c.severity}>
         <span class="font-normal text-mu"> · {c.severity}</span>
       </Show>
     </>
   );
   const github = (
-    <a class={noteBtn} href={c.url} target="_blank" rel="noopener noreferrer" title="Open this comment and its thread on GitHub">
-      <Icon name="open_in_new" class="text-[14px]" />
-      {c.replies ? plural(c.replies, "reply", "replies") : "GitHub"}
-    </a>
+    <Show when={c.url}>
+      {(url) => (
+        <a class={noteBtn} href={url()} target="_blank" rel="noopener noreferrer" title="Open this comment and its thread on GitHub">
+          <Icon name="open_in_new" class="text-[14px]" />
+          {c.replies ? plural(c.replies, "reply", "replies") : "GitHub"}
+        </a>
+      )}
+    </Show>
   );
   return (
     <Show
@@ -127,7 +132,7 @@ export function RabbitNote(props: { comment: RabbitItem }) {
       }
     >
       <div class="text-sm">
-        <NoteHead color={rabbitColor} on="var(--color-onfl)" icon={<Icon name={RABBIT_ICON} />} title={title} where={rabbitWhere(c)} />
+        <NoteHead color={src.color} on="var(--color-onfl)" icon={<Icon name={src.icon} />} title={title} where={rabbitWhere(c)} />
         <p class="selectable mt-1 mb-0 ml-8 font-semibold">{c.title}</p>
         <Show when={c.body}>
           <div class="ml-8">
@@ -145,7 +150,7 @@ export function RabbitNote(props: { comment: RabbitItem }) {
           <div class="mt-1 ml-8 text-xs text-mu">{c.tags.join(" · ")}</div>
         </Show>
         <div class="mt-1.5 ml-8 flex flex-wrap gap-1">
-          <button class={`${noteBtn} text-tx shadow-[inset_0_0_0_1px_var(--color-ln)]`} title="Resolve here; GitHub is not changed" onClick={() => s.setFlagResolved(c.id, true)}>
+          <button class={`${noteBtn} text-tx shadow-[inset_0_0_0_1px_var(--color-ln)]`} title={c.url ? "Resolve here; GitHub is not changed" : "Resolve here"} onClick={() => s.setFlagResolved(c.id, true)}>
             <Icon name="check_circle" class="text-[14px] text-addt" />
             Resolve
           </button>

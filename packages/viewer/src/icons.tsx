@@ -36,6 +36,7 @@ import i_keyboard_arrow_down from "@material-symbols/svg-400/sharp/keyboard_arro
 import i_sticky_note_2 from "@material-symbols/svg-400/sharp/sticky_note_2.svg?raw";
 import i_chevron_left from "@material-symbols/svg-400/sharp/chevron_left.svg?raw";
 import i_check from "@material-symbols/svg-400/sharp/check.svg?raw";
+import i_grass from "@material-symbols/svg-400/sharp/grass.svg?raw";
 import i_check_circle from "@material-symbols/svg-400/sharp/check_circle.svg?raw";
 import i_check_circle_fill from "@material-symbols/svg-400/sharp/check_circle-fill.svg?raw";
 import i_radio_button_unchecked from "@material-symbols/svg-400/sharp/radio_button_unchecked.svg?raw";
@@ -112,6 +113,7 @@ const ICONS = {
   "sticky_note_2": i_sticky_note_2,
   "chevron_left": i_chevron_left,
   "check": i_check,
+  "grass": i_grass,
   "check_circle": i_check_circle,
   "check_circle-fill": i_check_circle_fill,
   "radio_button_unchecked": i_radio_button_unchecked,

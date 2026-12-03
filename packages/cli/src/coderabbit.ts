@@ -114,6 +114,7 @@ export function fromThread(t: RawThread): CodeRabbitComment | null {
   const line = t.subjectType === "FILE" ? null : t.line;
   return {
     id: `t${root.databaseId}`,
+    source: "coderabbit",
     file: t.path,
     side: t.diffSide === "LEFT" ? "old" : "new",
     line,
@@ -164,6 +165,7 @@ export function fromReviewBody(review: RawReview, head: string): CodeRabbitComme
     const key = chunk.match(/<!--\s*cr-comment:v1:([\w-]+)\s*-->/)?.[1];
     out.push({
       id: key ? `c${key}` : `r${review.id}-${out.length}`,
+      source: "coderabbit",
       file: m[1]!,
       side: "new",
       line: Math.max(a, b),
