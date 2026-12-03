@@ -1,7 +1,10 @@
-import type { ExampleTable, LineRef, PseudoLine, SchemaDiagram, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
+import type { Draft, ExampleTable, LineRef, PseudoLine, SchemaDiagram, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
 import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { AskButton, CHAT_W, ChatPanel } from "./Chat";
 import type { DiffLine } from "./diff";
+import { anchorKey, anchorOf, type Side } from "./drafts";
+import type { FlagItem, RabbitItem } from "./model";
+import { ComposerNote, DraftNote, FlagNote, RabbitNote } from "./notes";
 import { commentPrefix, highlight } from "./highlight";
 import { Icon, type IconName } from "./icons";
 import { loadJson, saveJson } from "./model";
@@ -1130,6 +1133,43 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
     });
   };
   const count = () => blocks().reduce((n, b) => n + b.rows.filter((r) => !r.ctx).length, 0);
+  // The diff's own lines, so lines filled in from the head file can be told apart.
+  const inDiff = createMemo(() => {
+    const m = new Map<string, Set<DiffLine>>();
+    for (const f of s.files()) m.set(f.file, new Set(f.lines));
+    return (file: string) => m.get(file) ?? new Set<DiffLine>();
+  });
+  /** Flags, CodeRabbit comments, drafts and the comment box on one line, in the Review margin's order. */
+  const notesAt = (file: string, side: Side, line: number): Note[] => {
+    const f = s.fileByName(file);
+    const out: Note[] = [];
+    for (const fl of f?.flags ?? []) if (fl.placed && side === "new" && fl.line === line) out.push({ kind: "flag", flag: fl });
+    for (const c of f?.rabbit ?? []) if (c.placed && c.side === side && c.line === line) out.push({ kind: "rabbit", comment: c });
+    const c = s.composer();
+    for (const d of s.draftsByFile().get(file) ?? []) if (d.status === "active" && d.side === side && d.line === line && c?.editingId !== d.id) out.push({ kind: "draft", draft: d });
+    if (c && c.file === file && c.side === side && c.line === line) out.push({ kind: "composer" });
+    return out;
+  };
+  const shownKeys = createMemo(() => {
+    const keys = new Set<string>();
+    for (const b of blocks())
+      for (const { line } of b.rows) {
+        const a = inDiff()(b.file).has(line) ? anchorOf(line) : null;
+        if (a) keys.add(anchorKey(b.file, a.side, a.line));
+      }
+    return keys;
+  });
+  const shown = (at: { file: string; side: Side; line: number }) => shownKeys().has(anchorKey(at.file, at.side, at.line));
+  /** Open notes on this step's files that sit on no line it shows: whole-file and off-diff CodeRabbit comments, and outdated drafts. */
+  const elsewhere = createMemo<Note[]>(() => {
+    const out: Note[] = [];
+    for (const file of new Set(props.step.refs.map((r) => r.file))) {
+      const f = s.fileByName(file);
+      for (const c of f?.rabbit ?? []) if (!c.placed && !s.rabbitDone(c)) out.push({ kind: "rabbit", comment: c });
+      for (const d of s.draftsByFile().get(file) ?? []) if (d.status !== "active") out.push({ kind: "draft", draft: d });
+    }
+    return out;
+  });
   const isLit = (file: string, n: number | null) => n !== null && props.lit.refs.some((r) => r.file === file && n >= r.start && n <= r.end);
   // A new step starts at the top of its code. Before the pin below, so it can't undo that scroll.
   createEffect(on(() => props.step, () => pane && (pane.scrollTop = 0)));
@@ -1155,6 +1195,16 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
         <span class="font-semibold tracking-[.05em] uppercase">Code</span>
         <span>{count()} lines</span>
       </div>
+      {/* A comment box opened on a line this step doesn't show (a reply to a whole-file CodeRabbit comment, say). */}
+      <Show when={s.composer() && !shown(s.composer()!) ? s.composer() : null}>
+        <InlineNote note={{ kind: "composer" }} />
+      </Show>
+      <Show when={elsewhere().length}>
+        <div class="mx-3 mt-3 overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_var(--color-ln)]">
+          <div class="border-b border-ln bg-(--side-solid) px-3.5 py-2 text-xs text-mu">On these files, not on a line shown here</div>
+          <For each={elsewhere()}>{(n) => <InlineNote note={n} />}</For>
+        </div>
+      </Show>
       <For each={blocks()} fallback={<p class="m-4 text-sm text-mu">This step's lines aren't in the diff any more.</p>}>
         {(b) => {
           const comment = commentPrefix(b.file);
@@ -1173,19 +1223,49 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
               </Show>
               <div class="overflow-x-auto py-1 font-mono text-[13px] leading-6 text-codetx">
                 <For each={b.rows}>
-                  {({ line: l, ctx }) => (
-                    <div
-                      class="relative grid w-max min-w-full grid-cols-[52px_18px_auto]"
-                      classList={{ "bg-add": l.kind === "add", "bg-del": l.kind === "del", "walk-lit": isLit(b.file, l.newNo), "opacity-50": ctx && !isLit(b.file, l.newNo) }}
-                      data-line={l.newNo !== null ? `${b.file}:${l.newNo}` : undefined}
-                    >
-                      <span class="pr-2.5 text-right text-mu select-none">{l.newNo ?? l.oldNo}</span>
-                      <span class="text-center select-none" classList={{ "text-addt": l.kind === "add", "text-delt": l.kind === "del" }}>
-                        {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
-                      </span>
-                      <code class="selectable pr-6 whitespace-pre" innerHTML={highlight(l.text, comment)} />
-                    </div>
-                  )}
+                  {({ line: l, ctx }) => {
+                    // Only lines in the diff take a comment: GitHub refuses one on a line filled in from the file.
+                    const a = inDiff()(b.file).has(l) ? anchorOf(l) : null;
+                    const notes = () => (a ? notesAt(b.file, a.side, a.line) : []);
+                    return (
+                      <>
+                        <div
+                          class="group relative flex w-max min-w-full"
+                          classList={{ "bg-add": l.kind === "add", "bg-del": l.kind === "del", "walk-lit": isLit(b.file, l.newNo), "opacity-50": ctx && !isLit(b.file, l.newNo) && !notes().length }}
+                          data-line={l.newNo !== null ? `${b.file}:${l.newNo}` : undefined}
+                        >
+                          <span class="w-[52px] shrink-0 pr-2.5 text-right text-mu select-none">{l.newNo ?? l.oldNo}</span>
+                          <span class="w-[18px] shrink-0 text-center select-none" classList={{ "text-addt": l.kind === "add", "text-delt": l.kind === "del" }}>
+                            {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
+                          </span>
+                          <code class="selectable pr-10 whitespace-pre" innerHTML={highlight(l.text, comment)} />
+                          <Show when={a}>
+                            {(at) => (
+                              <span class="sticky right-2 my-0.5 ml-auto hidden shrink-0 gap-1.5 pl-1.5 group-hover:flex">
+                                <button
+                                  class="grid size-5 place-items-center rounded-full bg-tx text-[13px] text-bg shadow-[0_1px_3px_rgb(0_0_0/.18)]"
+                                  title="Ask about this line"
+                                  aria-label={`Ask about line ${at().line}`}
+                                  onClick={() => s.askAbout({ kind: "lines", file: b.file, side: at().side, start: at().line, end: at().line, text: l.text })}
+                                >
+                                  <Icon name="forum" />
+                                </button>
+                                <button
+                                  class="grid size-5 place-items-center rounded-full bg-pk text-[15px] text-ink shadow-[0_1px_3px_rgb(0_0_0/.18)]"
+                                  title="Comment on this line"
+                                  aria-label={`Comment on line ${at().line}`}
+                                  onClick={() => s.openComposer({ file: b.file, side: at().side, line: at().line, lineText: l.text, editingId: null, replyTo: null })}
+                                >
+                                  <Icon name="add" />
+                                </button>
+                              </span>
+                            )}
+                          </Show>
+                        </div>
+                        <For each={notes()}>{(n) => <InlineNote note={n} />}</For>
+                      </>
+                    );
+                  }}
                 </For>
               </div>
               <Show when={b.canDown}>
@@ -1198,6 +1278,18 @@ function CodePane(props: { step: StepDraft; lit: Lit }) {
       {/* Room below the last block, so it can scroll up to eye level instead of sitting on the window's bottom edge. */}
       <div class="h-[50vh]" aria-hidden="true" />
     </section>
+  );
+}
+
+type Note = { kind: "flag"; flag: FlagItem } | { kind: "rabbit"; comment: RabbitItem } | { kind: "draft"; draft: Draft } | { kind: "composer" };
+
+/** A note under its line, as wide as the pane however far the code scrolls sideways. */
+function InlineNote(props: { note: Note }) {
+  const n = props.note;
+  return (
+    <div class="sticky left-0 border-y border-ln bg-bg py-2.5 pr-4 pl-[34px] font-sans text-sm leading-normal text-tx [&+&]:border-t-0">
+      {n.kind === "flag" ? <FlagNote flag={n.flag} /> : n.kind === "rabbit" ? <RabbitNote comment={n.comment} /> : n.kind === "draft" ? <DraftNote draft={n.draft} /> : <ComposerNote />}
+    </div>
   );
 }
 
