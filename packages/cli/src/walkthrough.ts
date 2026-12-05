@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { type LineRef, type RefReport, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
+import { type LineRef, type Overview, type RefReport, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
 import { GENERATED } from "./condense";
 import type { PullRequest } from "./gh";
 import type { FileDiff } from "./git";
@@ -15,7 +15,7 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "5";
+const PROMPT_VERSION = "6";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -27,6 +27,13 @@ export function walkthroughModel(): string {
 }
 
 const SYSTEM = `You help a human review a pull request written by an AI coding agent. The reviewer will not read the code line by line. Instead they read your walkthrough: a few steps, each showing a plain-language view of one behaviour next to the exact lines that implement it. They check the view against the code, so every view must be a faithful translation of the code, never a summary that hides what it does.
+
+Start with the overview, the page the reviewer reads before any step. The steps go deep; the overview is what lets someone who has never seen this codebase follow them:
+- summary: what the PR does and why, in plain words. before and after: what a user or caller sees change.
+- components: the pieces of the system this PR builds or touches, named the way a teammate would at a whiteboard (a service, a module, a table, a screen, an external API), grouped by what they do rather than one per file. Include an unchanged piece only when a changed one talks to it. List each piece's changed files.
+- connections: who calls or feeds whom, in the direction of the call or the data, each with a short label. Together the pieces and connections are the architecture diagram, so keep it readable: at most 8 pieces.
+- concepts: terms from the domain or the codebase that the steps use and a newcomer wouldn't know. Leave it empty rather than define the obvious.
+- Describe only what the diff and session show. Don't guess at parts of the system you can't see.
 
 Pick the steps:
 - 1 to 8 steps. A step is one behaviour a reviewer has to understand to sign off, however many files or functions it spans: a contract between modules, a flow across services, who may call what, how a status changes, how money or quantities move, how data is stored. Fewer steps are better than padding: a small PR may need one or two.
@@ -199,6 +206,23 @@ export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepD
   return { steps: out, report };
 }
 
+/**
+ * Keep the overview's file lists to files in the diff (written short, like refs, when that names one
+ * file), and its connections to pieces it lists.
+ */
+export function checkOverview(o: Overview, files: FileDiff[]): Overview {
+  const paths = files.map((f) => f.file);
+  const resolve = (path: string): string | null => {
+    const p = path.replace(/^\.?\//, "").replace(/^[ab]\//, "");
+    if (paths.includes(p)) return p;
+    const hits = paths.filter((k) => k.endsWith(`/${p}`));
+    return hits.length === 1 ? hits[0]! : null;
+  };
+  const components = o.components.map((c) => ({ ...c, files: [...new Set(c.files.flatMap((f) => resolve(f) ?? []))] }));
+  const names = new Set(components.map((c) => c.name));
+  return { ...o, components, connections: o.connections.filter((c) => names.has(c.from) && names.has(c.to)) };
+}
+
 export function walkthroughHash(diff: string): string {
   return new Bun.CryptoHasher("sha256").update(`${PROMPT_VERSION}\0${getHarness().name}\0${walkthroughModel()}\0${diff}`).digest("hex");
 }
@@ -240,6 +264,7 @@ export async function makeWalkthrough(req: { root: string; pr: PullRequest; file
     model: walkthroughModel(),
   });
   const { steps, report } = checkRefs(data.steps, files);
+  const overview = checkOverview(data.overview, files);
   const w: Walkthrough = {
     version: 1,
     pr: pr.number,
@@ -250,6 +275,7 @@ export async function makeWalkthrough(req: { root: string; pr: PullRequest; file
     usage,
     transcripts: session?.sources ?? [],
     refs: report,
+    overview,
     steps,
   };
   saveWalkthrough(root, w);

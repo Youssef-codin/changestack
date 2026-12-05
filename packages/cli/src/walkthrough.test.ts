@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { StepDraft } from "@changestack/schema";
 import type { FileDiff } from "./git";
-import { checkRefs, hunkRanges, numberDiff } from "./walkthrough";
+import { checkOverview, checkRefs, hunkRanges, numberDiff } from "./walkthrough";
 
 const file: FileDiff = {
   file: "internal/topups/service.go",
@@ -94,5 +94,29 @@ describe("checkRefs", () => {
     const { steps, report } = checkRefs([step([{ file: "README.md", start: 1, end: 2 }])], [file, readme]);
     expect(steps).toHaveLength(0);
     expect(report).toMatchObject({ dropped: 1, stepsDropped: 1 });
+  });
+});
+
+describe("checkOverview", () => {
+  test("resolves short paths, drops files outside the diff and connections to unknown pieces", () => {
+    const o = checkOverview(
+      {
+        summary: "s",
+        before: "b",
+        after: "a",
+        components: [
+          { name: "Top-ups", role: "r", change: "changed", files: ["service.go", "internal/topups/service.go", "nope.go"] },
+          { name: "Stripe", role: "r", change: "unchanged", files: [] },
+        ],
+        connections: [
+          { from: "Top-ups", to: "Stripe", label: "creates payment" },
+          { from: "Top-ups", to: "Ledger", label: "writes" },
+        ],
+        concepts: [],
+      },
+      [file],
+    );
+    expect(o.components[0]!.files).toEqual(["internal/topups/service.go"]);
+    expect(o.connections.map((c) => c.to)).toEqual(["Stripe"]);
   });
 });

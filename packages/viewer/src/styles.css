@@ -618,3 +618,55 @@ details.fold:not([open])::details-content {
 .walk-diag .st-edge:is(:hover, :focus-visible, [data-on]) .l {
   stroke: var(--color-pk);
 }
+
+/* The overview's architecture diagram: pieces by what the PR does to them, lit from the list too. */
+.walk-diag.arch .arch-node rect {
+  fill: var(--color-sf);
+  stroke: var(--color-tline);
+  stroke-width: 1.5;
+}
+.walk-diag.arch .arch-node.added rect {
+  stroke: var(--color-addt);
+}
+.walk-diag.arch .arch-node.changed rect {
+  stroke: var(--color-pk);
+}
+.walk-diag.arch .arch-node.unchanged rect {
+  stroke-dasharray: 5 4;
+}
+.walk-diag.arch .arch-node.lit rect {
+  stroke: var(--color-pk);
+  stroke-width: 2.5;
+}
+.walk-diag.arch .arch-node .name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.walk-diag.arch .arch-node .tag {
+  fill: var(--color-mu);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.walk-diag.arch .arch-node.added .tag {
+  fill: var(--color-addt);
+}
+.walk-diag.arch .arch-edge .l {
+  stroke: var(--color-mu);
+  stroke-width: 1.4;
+  fill: none;
+}
+.walk-diag.arch .arch-edge.lit .l {
+  stroke: var(--color-pk);
+  stroke-width: 2;
+}
+.walk-diag.arch .arch-edge .lab {
+  fill: var(--color-mu);
+  font-size: 11.5px;
+}
+.walk-diag.arch .arch-edge.lit .lab {
+  fill: var(--color-tx);
+}
+.walk-diag.arch .arch-edge .lab-bg {
+  fill: var(--color-code);
+}

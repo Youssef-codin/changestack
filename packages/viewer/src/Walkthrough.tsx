@@ -1,4 +1,4 @@
-import type { Draft, ExampleTable, LineRef, PseudoLine, SchemaDiagram, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
+import type { Draft, ExampleTable, LineRef, Overview, PseudoLine, SchemaDiagram, SequenceDiagram, StateDiagram, StepDraft, StepKind, Walkthrough as WalkthroughData, WalkthroughStatus } from "@changestack/schema";
 import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { AskButton, CHAT_W, ChatPanel } from "./Chat";
 import type { DiffLine } from "./diff";
@@ -163,11 +163,12 @@ function Steps(props: { w: WalkthroughData }) {
     setDoneRaw(d);
     saveJson(key(), d);
   };
-  const [cur, setCur] = createSignal(Math.min(done().length, props.w.steps.length - 1));
-  const step = () => props.w.steps[cur()]!;
+  // -1 is the overview: where a fresh walkthrough opens, so the steps have a big picture to hang on.
+  const [cur, setCur] = createSignal(done().length ? Math.min(done().length, props.w.steps.length - 1) : -1);
+  const step = () => props.w.steps[Math.max(0, cur())]!;
   const [lit, setLit] = createSignal<Lit>({ refs: [], pin: null });
   const go = (i: number) => {
-    if (i < 0 || i >= props.w.steps.length) return;
+    if (i < -1 || i >= props.w.steps.length) return;
     batch(() => {
       setCur(i);
       setLit({ refs: [], pin: null });
@@ -188,6 +189,7 @@ function Steps(props: { w: WalkthroughData }) {
   });
   const toggleDone = () => {
     const i = cur();
+    if (i < 0) return go(0);
     if (done().includes(i)) return setDone(done().filter((x) => x !== i));
     setDone([...done(), i]);
     if (i < props.w.steps.length - 1) go(i + 1);
@@ -209,11 +211,13 @@ function Steps(props: { w: WalkthroughData }) {
     <div class="relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[60px_minmax(0,1fr)_var(--cw)]" style={{ "--cw": s.chatOpen() ? `${CHAT_W}px` : "0px" }}>
       <StepRail w={props.w} cur={cur()} done={done()} onGo={go} />
       <main class="flex min-h-0 min-w-0 flex-col bg-code">
-        <StepBar step={step()} index={cur()} count={props.w.steps.length} done={done().includes(cur())} onGo={go} onDone={toggleDone} />
-        <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:overflow-hidden">
-          <ViewPane step={step()} index={cur()} lit={lit()} setLit={setLit} />
-          <CodePane step={step()} lit={lit()} />
-        </div>
+        <Show when={cur() >= 0} fallback={<OverviewPage w={props.w} onGo={go} />}>
+          <StepBar step={step()} index={cur()} count={props.w.steps.length} done={done().includes(cur())} onGo={go} onDone={toggleDone} />
+          <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:overflow-hidden">
+            <ViewPane step={step()} index={cur()} lit={lit()} setLit={setLit} />
+            <CodePane step={step()} lit={lit()} />
+          </div>
+        </Show>
       </main>
       <Show when={s.chatOpen()}>
         <ChatPanel />
@@ -235,6 +239,20 @@ function StepRail(props: { w: WalkthroughData; cur: number; done: number[]; onGo
           </span>
         </div>
         <div class="flex w-[300px] flex-1 flex-col gap-0.5 overflow-y-auto px-[12px] pb-4">
+          <button
+            class="mb-1 flex items-center gap-2.5 rounded-full py-1 pr-2 pl-1.5 text-left text-[13px] font-medium"
+            classList={{ "bg-pkbg text-pkink": props.cur === -1, "hover:bg-hov": props.cur !== -1 }}
+            title="Overview"
+            onClick={() => props.onGo(-1)}
+          >
+            <span
+              class="grid size-[22px] shrink-0 place-items-center rounded-full text-[14px]"
+              classList={{ "shadow-[inset_0_0_0_1.5px_var(--color-pk)]": props.cur === -1, "text-mu shadow-[inset_0_0_0_1.5px_var(--color-ln)]": props.cur !== -1 }}
+            >
+              <Icon name="map" />
+            </span>
+            <span class="min-w-0 flex-1 truncate opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">Overview</span>
+          </button>
           <For each={props.w.steps}>
             {(st, i) => {
               const isDone = () => props.done.includes(i());
@@ -283,7 +301,7 @@ function StepBar(props: { step: StepDraft; index: number; count: number; done: b
   const nav = "grid size-[30px] shrink-0 place-items-center rounded-full text-[20px] text-tx shadow-[inset_0_0_0_1px_var(--color-ln)] hover:bg-hov disabled:opacity-35";
   return (
     <div class="flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-ln px-4 py-2 sm:px-5">
-      <button class={nav} title="Previous step (k)" disabled={props.index === 0} onClick={() => props.onGo(props.index - 1)}>
+      <button class={nav} title={props.index === 0 ? "Overview (k)" : "Previous step (k)"} onClick={() => props.onGo(props.index - 1)}>
         <Icon name="keyboard_arrow_up" />
       </button>
       <button class={nav} title="Next step (j)" disabled={props.index === props.count - 1} onClick={() => props.onGo(props.index + 1)}>
@@ -310,6 +328,310 @@ function StepBar(props: { step: StepDraft; index: number; count: number; done: b
         {props.done ? "Reviewed" : "Mark reviewed"}
       </button>
     </div>
+  );
+}
+
+/* ---------- the overview ---------- */
+
+const CHANGE: Record<Overview["components"][number]["change"], { label: string; cls: string }> = {
+  added: { label: "New", cls: "bg-add text-addt" },
+  changed: { label: "Changed", cls: "bg-pkbg text-pkink" },
+  unchanged: { label: "Existing", cls: "bg-hov text-mu" },
+};
+
+/**
+ * The page before step 1: what the PR does, before and after, the pieces it touches and how they
+ * connect, the terms the steps lean on, and the steps ahead. No code pane: this is the map, not the territory.
+ */
+function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) {
+  const s = useStore();
+  const o = () => props.w.overview;
+  /** The piece hovered in the diagram or the list; lights it in both. */
+  const [hot, setHot] = createSignal<string | null>(null);
+  const first = () => props.w.steps[0];
+  const label = "text-[11px] font-semibold tracking-[.05em] text-mu uppercase";
+  return (
+    <>
+      <div class="flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-ln px-4 py-2 sm:px-5">
+        <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-pkbg py-0.5 pr-2.5 pl-[3px] text-xs font-semibold text-pkink">
+          <span class="grid size-[18px] place-items-center rounded-full text-[13px]">
+            <Icon name="map" />
+          </span>
+          Overview
+        </span>
+        <h2 class="m-0 min-w-0 truncate text-[15px] font-semibold">The big picture</h2>
+        <span class="flex-1" />
+        <Show when={first()}>
+          {(st) => (
+            <button class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-pk py-1 pr-3 pl-2.5 text-xs font-semibold text-ink" title="First step (j)" onClick={() => props.onGo(0)}>
+              Start: {st().title}
+              <Icon name="arrow_forward" class="text-[15px]" />
+            </button>
+          )}
+        </Show>
+      </div>
+      <div class="min-h-0 flex-1 overflow-y-auto bg-(--side-solid)">
+        <div class="mx-auto flex max-w-[1080px] flex-col gap-9 px-4 pt-7 pb-16 sm:px-8">
+          <section>
+            <div class={label}>What this PR does</div>
+            <p class="m-0 mt-1.5 max-w-[78ch] text-[17px] leading-relaxed">{rich(o().summary)}</p>
+            <div class="mt-5 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-stretch">
+              <div class="rounded-2xl p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
+                <div class={label}>Before</div>
+                <p class="m-0 mt-1 text-[14px] leading-relaxed text-mu">{rich(o().before)}</p>
+              </div>
+              <Icon name="arrow_forward" class="self-center justify-self-center text-[20px] text-mu max-md:rotate-90" />
+              <div class="rounded-2xl bg-pkbg p-4">
+                <div class={label}>After</div>
+                <p class="m-0 mt-1 text-[14px] leading-relaxed">{rich(o().after)}</p>
+              </div>
+            </div>
+          </section>
+
+          <Show when={o().components.length}>
+            <section>
+              <div class={label}>How it fits together</div>
+              <p class="m-0 mt-1 text-[13px] text-mu">The pieces this PR builds or touches, and who calls whom.</p>
+              <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
+                <ArchDiagram o={o()} hot={hot()} setHot={setHot} />
+              </div>
+              <div class="mt-4 grid gap-2.5 md:grid-cols-2">
+                <For each={o().components}>
+                  {(c) => (
+                    <div
+                      class="rounded-2xl p-3.5 transition-shadow"
+                      classList={{ "shadow-[inset_0_0_0_1.5px_var(--color-pk)]": hot() === c.name, "shadow-[inset_0_0_0_1px_var(--color-ln)]": hot() !== c.name }}
+                      onMouseEnter={() => setHot(c.name)}
+                      onMouseLeave={() => setHot(null)}
+                    >
+                      <div class="flex items-center gap-2">
+                        <span class="min-w-0 truncate font-semibold">{c.name}</span>
+                        <span class={`shrink-0 rounded-full px-2 py-px text-[11px] font-semibold ${CHANGE[c.change].cls}`}>{CHANGE[c.change].label}</span>
+                      </div>
+                      <p class="m-0 mt-1 text-[13.5px] leading-snug text-mu">{rich(c.role)}</p>
+                      <Show when={c.files.length}>
+                        <div class="mt-2 flex flex-wrap gap-1">
+                          <For each={c.files}>
+                            {(f) => (
+                              <button
+                                class="max-w-full truncate rounded-md bg-hov px-1.5 py-px font-mono text-[11.5px] text-mu hover:text-tx"
+                                title={`Open ${f} in the diff`}
+                                onClick={() => s.go("review", { file: f, side: "new", line: null })}
+                              >
+                                {base(f)}
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </section>
+          </Show>
+
+          <Show when={o().concepts.length}>
+            <section>
+              <div class={label}>Terms you'll meet</div>
+              <dl class="m-0 mt-2 grid gap-x-6 gap-y-2.5 md:grid-cols-[max-content_minmax(0,1fr)]">
+                <For each={o().concepts}>
+                  {(c) => (
+                    <>
+                      <dt class="font-mono text-[13px] font-semibold">{c.term}</dt>
+                      <dd class="m-0 text-[14px] leading-snug text-mu max-md:mb-1">{rich(c.meaning)}</dd>
+                    </>
+                  )}
+                </For>
+              </dl>
+            </section>
+          </Show>
+
+          <section>
+            <div class={label}>The steps ahead</div>
+            <ol class="m-0 mt-2 flex list-none flex-col gap-1 p-0">
+              <For each={props.w.steps}>
+                {(st, i) => (
+                  <li>
+                    <button class="flex w-full items-start gap-3 rounded-xl px-2 py-2 text-left hover:bg-hov" onClick={() => props.onGo(i())}>
+                      <span class="mt-px grid size-[22px] shrink-0 place-items-center rounded-full font-mono text-[11px] font-semibold text-mu shadow-[inset_0_0_0_1.5px_var(--color-ln)]">
+                        {i() + 1}
+                      </span>
+                      <span class="min-w-0 flex-1">
+                        <span class="flex items-center gap-2">
+                          <span class="font-semibold">{st.title}</span>
+                          <span class="size-2 shrink-0 rounded-full" style={{ background: KIND[st.kind].color }} title={KIND[st.kind].label} />
+                        </span>
+                        <span class="mt-0.5 block text-[13.5px] leading-snug text-mu">{st.purpose}</span>
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Column of each piece: its longest path from a piece nothing calls, ignoring the edges that close a cycle. */
+function archRanks(names: string[], edges: Array<{ from: string; to: string }>): Map<string, number> {
+  const out = new Map<string, string[]>(names.map((n) => [n, []]));
+  for (const e of edges) if (e.from !== e.to && out.has(e.from) && out.has(e.to)) out.get(e.from)!.push(e.to);
+  // Depth-first from each piece in listed order; an edge into a piece still on the stack closes a cycle.
+  const state = new Map<string, 1 | 2>();
+  const post: string[] = [];
+  const back = new Set<string>();
+  const visit = (n: string) => {
+    state.set(n, 1);
+    for (const m of out.get(n)!) {
+      if (state.get(m) === 1) back.add(`${n}\0${m}`);
+      else if (!state.has(m)) visit(m);
+    }
+    state.set(n, 2);
+    post.push(n);
+  };
+  for (const n of names) if (!state.has(n)) visit(n);
+  const rank = new Map<string, number>(names.map((n) => [n, 0]));
+  for (const n of post.reverse()) for (const m of out.get(n)!) if (!back.has(`${n}\0${m}`)) rank.set(m, Math.max(rank.get(m)!, rank.get(n)! + 1));
+  return rank;
+}
+
+/**
+ * The pieces as boxes, left to right by who calls whom (see archRanks). Within a column, boxes sit
+ * near the pieces that call them, to keep lines from crossing. A connection back to an earlier
+ * column dips under the boxes. Columns close up to fit the pane, down to a floor.
+ */
+function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: string | null) => void }) {
+  const [paneW, ref] = useParentWidth(760);
+  const layout = createMemo(() => {
+    const comps = props.o.components;
+    const names = comps.map((c) => c.name);
+    const rank = archRanks(names, props.o.connections);
+    const ncols = Math.max(0, ...rank.values()) + 1;
+    const cols: string[][] = Array.from({ length: ncols }, () => []);
+    for (const n of names) cols[rank.get(n)!]!.push(n);
+    // Order each column by where its callers sit in the columns before it.
+    const at = new Map<string, number>();
+    cols.forEach((col, c) => {
+      if (c) {
+        const key = (n: string) => {
+          const ys = props.o.connections.filter((e) => e.to === n && rank.get(e.from)! < c).map((e) => at.get(e.from)!);
+          return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity;
+        };
+        const keys = new Map(col.map((n) => [n, key(n)]));
+        col.sort((a, b) => keys.get(a)! - keys.get(b)!);
+      }
+      col.forEach((n, i) => at.set(n, i - (col.length - 1) / 2));
+    });
+    const nw = Math.max(132, ...names.map((n) => Math.min(200, textW(n, 13) + 36)));
+    const nh = 48;
+    const ideal = Math.max(120, ...props.o.connections.map((e) => Math.min(190, textW(e.label, 11.5) + 28)));
+    const gap = ncols > 1 ? Math.max(92, Math.min(ideal, (paneW() - 40 - nw * ncols) / (ncols - 1))) : ideal;
+    const rowH = 84;
+    const tallest = Math.max(1, ...cols.map((c) => c.length));
+    const pos = new Map<string, [number, number]>();
+    cols.forEach((col, r) => col.forEach((n, i) => pos.set(n, [20 + nw / 2 + r * (nw + gap), 16 + rowH / 2 + (i + (tallest - col.length) / 2) * rowH])));
+    const anyBack = props.o.connections.some((e) => e.from !== e.to && rank.get(e.to)! <= rank.get(e.from)!);
+    const W = 40 + nw + Math.max(0, ...rank.values()) * (nw + gap);
+    const H = 32 + tallest * rowH + (anyBack ? 56 : 0);
+    const fwd = props.o.connections.filter((e) => e.from !== e.to && rank.get(e.to)! > rank.get(e.from)!);
+    /** Where a line leaves or enters a box's side: spread by the other end's height, so a fan doesn't start in one point. */
+    const port = (e: (typeof fwd)[number], end: "from" | "to") => {
+      const other = end === "from" ? "to" : "from";
+      const sibs = fwd.filter((x) => x[end] === e[end]).sort((a, b) => pos.get(a[other])![1] - pos.get(b[other])![1]);
+      return (sibs.indexOf(e) - (sibs.length - 1) / 2) * 8;
+    };
+    const fanOut = (n: string) => fwd.filter((x) => x.from === n).length;
+    const fanIn = (n: string) => fwd.filter((x) => x.to === n).length;
+    const cubic = (t: number, a: number, b: number, c: number, d: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d;
+    const edges = props.o.connections.flatMap((e, i) => {
+      if (e.from === e.to) return [];
+      const label = wrap(e.label, gap - 16, 11.5, 3);
+      const lw = Math.max(...label.map((l) => textW(l, 11.5))) + 12;
+      const [ax, ay] = pos.get(e.from)!;
+      const [bx, by] = pos.get(e.to)!;
+      let p: string;
+      let lx: number;
+      let ly: number;
+      if (rank.get(e.to)! > rank.get(e.from)!) {
+        const sx = ax + nw / 2;
+        const sy = ay + port(e, "from");
+        const ex = bx - nw / 2 - 2;
+        const ey = by + port(e, "to");
+        const k = (ex - sx) / 2;
+        p = `M${sx} ${sy} C ${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`;
+        // The label sits away from the crowded end: just short of the target when one piece fans out,
+        // just past the source when several feed one. Then it rides the line at that x.
+        lx = fanOut(e.from) > fanIn(e.to) ? Math.max((sx + ex) / 2, ex - lw / 2 - 6) : fanIn(e.to) > fanOut(e.from) ? Math.min((sx + ex) / 2, sx + lw / 2 + 6) : (sx + ex) / 2;
+        let t = 0.5;
+        for (let lo = 0, hi = 1, n = 0; n < 20; n++) {
+          t = (lo + hi) / 2;
+          if (cubic(t, sx, sx + k, ex - k, ex) < lx) lo = t;
+          else hi = t;
+        }
+        ly = cubic(t, sy, sy, ey, ey);
+      } else {
+        // Back (or across one column): out of the bottom of one box, under, into the bottom of the other.
+        const dip = Math.max(ay, by) + nh / 2 + 44;
+        p = `M${ax} ${ay + nh / 2} C ${ax} ${dip}, ${bx} ${dip}, ${bx} ${by + nh / 2 + 2}`;
+        lx = (ax + bx) / 2;
+        ly = (ay + nh / 2) / 8 + (3 * dip) / 4 + (by + nh / 2) / 8;
+      }
+      return [{ i, from: e.from, to: e.to, p, lx, ly, label, lw }];
+    });
+    return { W, H, nw, nh, pos, edges, comps };
+  });
+  const on = (n: string) => props.hot === n;
+  return (
+    <svg ref={ref} class="walk-diag arch" width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Architecture diagram">
+      <defs>
+        <marker id="ar-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-mu)" }} />
+        </marker>
+        <marker id="ar-h" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-pk)" }} />
+        </marker>
+      </defs>
+      <For each={layout().edges}>
+        {(e) => {
+          const lit = () => on(e.from) || on(e.to);
+          const w = e.lw;
+          const h = e.label.length * 13 + 4;
+          return (
+            <g class="arch-edge" classList={{ lit: lit() }}>
+              <path class="l" d={e.p} marker-end={lit() ? "url(#ar-h)" : "url(#ar-a)"} />
+              <rect class="lab-bg" x={e.lx - w / 2} y={e.ly - h / 2} width={w} height={h} rx={6} />
+              <For each={e.label}>
+                {(l, i) => (
+                  <text class="lab" text-anchor="middle" x={e.lx} y={e.ly - h / 2 + 11 + i() * 13}>
+                    {l}
+                  </text>
+                )}
+              </For>
+            </g>
+          );
+        }}
+      </For>
+      <For each={layout().comps}>
+        {(c) => {
+          const xy = () => layout().pos.get(c.name)!;
+          return (
+            <g class={`arch-node ${c.change}`} classList={{ lit: on(c.name) }} onMouseEnter={() => props.setHot(c.name)} onMouseLeave={() => props.setHot(null)}>
+              <rect x={xy()[0] - layout().nw / 2} y={xy()[1] - layout().nh / 2} width={layout().nw} height={layout().nh} rx={12} />
+              <text class="name" text-anchor="middle" x={xy()[0]} y={xy()[1] - 1}>
+                {wrap(c.name, layout().nw - 20, 13, 1)[0]}
+              </text>
+              <text class="tag" text-anchor="middle" x={xy()[0]} y={xy()[1] + 14}>
+                {CHANGE[c.change].label.toUpperCase()}
+              </text>
+            </g>
+          );
+        }}
+      </For>
+    </svg>
   );
 }
 

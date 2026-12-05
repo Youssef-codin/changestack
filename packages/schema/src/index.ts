@@ -443,8 +443,39 @@ export const StepDraft = z.object({
 });
 export type StepDraft = z.infer<typeof StepDraft>;
 
+/** The page before the steps: the PR from above, so the steps have somewhere to hang. */
+export const Overview = z.object({
+  summary: z.string().describe("What the PR does and why, 2 to 4 sentences, for a reader who has never seen this codebase"),
+  before: z.string().describe("How the system behaved before this PR, from a user's or caller's point of view, 1 to 2 sentences"),
+  after: z.string().describe("What is different once it lands, 1 to 2 sentences"),
+  components: z
+    .array(
+      z.object({
+        name: z.string().describe("A short name for a piece of the system, 1 to 3 words, e.g. \"Top-up API\", \"Ledger\", \"Stripe\""),
+        role: z.string().describe("What it does in this change, one sentence, at most ~20 words"),
+        change: z.enum(["added", "changed", "unchanged"]).describe("added: the PR creates it; changed: the PR edits it; unchanged: shown only because a changed piece talks to it"),
+        files: z.array(z.string()).describe("Changed files that make up this piece, paths exactly as in the diff; empty for an unchanged or external piece"),
+      }),
+    )
+    .describe("2 to 8 pieces: modules, services, tables, screens, external APIs. Group files by what they do, not one per file"),
+  connections: z
+    .array(
+      z.object({
+        from: z.string().describe("One of components, by name"),
+        to: z.string().describe("One of components, by name"),
+        label: z.string().describe("What passes or happens, at most ~5 words, e.g. \"creates payment\""),
+      }),
+    )
+    .describe("How the pieces talk, in the direction of the call or the data. Every component in at least one"),
+  concepts: z
+    .array(z.object({ term: z.string(), meaning: z.string().describe("One sentence, plain words") }))
+    .describe("0 to 6 domain or codebase terms the steps rely on that a newcomer wouldn't know"),
+});
+export type Overview = z.infer<typeof Overview>;
+
 /** What the model returns. */
 export const WalkthroughDraft = z.object({
+  overview: Overview.describe("The big picture, read before the steps"),
   steps: z.array(StepDraft).describe("1 to 8 steps, in the order a reviewer should read them; fewer rather than padding"),
 });
 export type WalkthroughDraft = z.infer<typeof WalkthroughDraft>;

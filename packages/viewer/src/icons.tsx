@@ -1,6 +1,7 @@
 // Material Symbols Sharp, imported one SVG at a time so only these ship.
 // To add one: import it and add it to ICONS (name as on fonts.google.com/icons; "-fill" for filled).
 import { createRenderEffect } from "solid-js";
+import i_map from "@material-symbols/svg-400/sharp/map.svg?raw";
 import i_key from "@material-symbols/svg-400/sharp/key.svg?raw";
 import i_link from "@material-symbols/svg-400/sharp/link.svg?raw";
 import i_fingerprint from "@material-symbols/svg-400/sharp/fingerprint.svg?raw";
@@ -78,6 +79,7 @@ import i_route from "@material-symbols/svg-400/sharp/route.svg?raw";
 import i_data_object from "@material-symbols/svg-400/sharp/data_object.svg?raw";
 
 const ICONS = {
+  "map": i_map,
   "stacks": i_stacks,
   "key": i_key,
   "link": i_link,
