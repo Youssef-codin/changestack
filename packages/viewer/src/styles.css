@@ -620,6 +620,20 @@ details.fold:not([open])::details-content {
 }
 
 /* The overview's architecture diagram: pieces by what the PR does to them, lit from the list too. */
+.walk-diag.arch {
+  user-select: none;
+}
+.walk-diag.arch .arch-node {
+  cursor: grab;
+  touch-action: none;
+}
+.walk-diag.arch.dragging,
+.walk-diag.arch .arch-node.grabbed {
+  cursor: grabbing;
+}
+.walk-diag.arch .arch-node.grabbed rect {
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35));
+}
 .walk-diag.arch .arch-node rect {
   fill: var(--color-sf);
   stroke: var(--color-tline);

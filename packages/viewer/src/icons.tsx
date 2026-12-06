@@ -52,6 +52,7 @@ import i_function from "@material-symbols/svg-400/sharp/function.svg?raw";
 import i_east from "@material-symbols/svg-400/sharp/east.svg?raw";
 import i_layers from "@material-symbols/svg-400/sharp/layers.svg?raw";
 import i_close from "@material-symbols/svg-400/sharp/close.svg?raw";
+import i_restart_alt from "@material-symbols/svg-400/sharp/restart_alt.svg?raw";
 import i_content_copy from "@material-symbols/svg-400/sharp/content_copy.svg?raw";
 import i_open_in_new from "@material-symbols/svg-400/sharp/open_in_new.svg?raw";
 import i_refresh from "@material-symbols/svg-400/sharp/refresh.svg?raw";
@@ -130,6 +131,7 @@ const ICONS = {
   "east": i_east,
   "layers": i_layers,
   "close": i_close,
+  "restart_alt": i_restart_alt,
   "content_copy": i_content_copy,
   "open_in_new": i_open_in_new,
   "error": i_error,

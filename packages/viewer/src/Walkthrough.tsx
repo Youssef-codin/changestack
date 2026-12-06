@@ -393,7 +393,7 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
               <div class={label}>How it fits together</div>
               <p class="m-0 mt-1 text-[13px] text-mu">The pieces this PR builds or touches, and who calls whom.</p>
               <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
-                <ArchDiagram o={o()} hot={hot()} setHot={setHot} />
+                <ArchDiagram o={o()} hot={hot()} setHot={setHot} saveKey={`changestack:arch:${props.w.pr}:${props.w.diffHash.slice(0, 16)}`} />
               </div>
               <div class="mt-4 grid gap-2.5 md:grid-cols-2">
                 <For each={o().components}>
@@ -500,20 +500,23 @@ function archRanks(names: string[], edges: Array<{ from: string; to: string }>):
 }
 
 /**
- * The pieces as boxes, left to right by who calls whom (see archRanks). Within a column, boxes sit
- * near the pieces that call them, to keep lines from crossing. A connection back to an earlier
- * column dips under the boxes. Columns close up to fit the pane, down to a floor.
+ * The pieces as boxes, first laid out left to right by who calls whom (see archRanks), with each
+ * column ordered by where its callers sit. The reader can drag a box anywhere; where they put it is
+ * kept per PR. Lines are routed from wherever the boxes are now, and each label sits on the middle of
+ * its own line, drawn over every line so nothing crosses it.
  */
-function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: string | null) => void }) {
+function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: string | null) => void; saveKey: string }) {
   const [paneW, ref] = useParentWidth(760);
-  const layout = createMemo(() => {
-    const comps = props.o.components;
-    const names = comps.map((c) => c.name);
+  const [moved, setMoved] = createSignal<Record<string, [number, number]>>(loadJson(props.saveKey, {}));
+  const [dragging, setDragging] = createSignal<string | null>(null);
+  const NH = 48;
+  const PAD = 16;
+  const base = createMemo(() => {
+    const names = props.o.components.map((c) => c.name);
     const rank = archRanks(names, props.o.connections);
     const ncols = Math.max(0, ...rank.values()) + 1;
     const cols: string[][] = Array.from({ length: ncols }, () => []);
     for (const n of names) cols[rank.get(n)!]!.push(n);
-    // Order each column by where its callers sit in the columns before it.
     const at = new Map<string, number>();
     cols.forEach((col, c) => {
       if (c) {
@@ -527,111 +530,207 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       col.forEach((n, i) => at.set(n, i - (col.length - 1) / 2));
     });
     const nw = Math.max(132, ...names.map((n) => Math.min(200, textW(n, 13) + 36)));
-    const nh = 48;
-    const ideal = Math.max(120, ...props.o.connections.map((e) => Math.min(190, textW(e.label, 11.5) + 28)));
-    const gap = ncols > 1 ? Math.max(92, Math.min(ideal, (paneW() - 40 - nw * ncols) / (ncols - 1))) : ideal;
-    const rowH = 84;
+    const gap = ncols > 1 ? Math.max(92, Math.min(180, (paneW() - 2 * PAD - nw * ncols) / (ncols - 1))) : 0;
+    const rowH = 92;
     const tallest = Math.max(1, ...cols.map((c) => c.length));
     const pos = new Map<string, [number, number]>();
-    cols.forEach((col, r) => col.forEach((n, i) => pos.set(n, [20 + nw / 2 + r * (nw + gap), 16 + rowH / 2 + (i + (tallest - col.length) / 2) * rowH])));
-    const anyBack = props.o.connections.some((e) => e.from !== e.to && rank.get(e.to)! <= rank.get(e.from)!);
-    const W = 40 + nw + Math.max(0, ...rank.values()) * (nw + gap);
-    const H = 32 + tallest * rowH + (anyBack ? 56 : 0);
-    const fwd = props.o.connections.filter((e) => e.from !== e.to && rank.get(e.to)! > rank.get(e.from)!);
-    /** Where a line leaves or enters a box's side: spread by the other end's height, so a fan doesn't start in one point. */
-    const port = (e: (typeof fwd)[number], end: "from" | "to") => {
-      const other = end === "from" ? "to" : "from";
-      const sibs = fwd.filter((x) => x[end] === e[end]).sort((a, b) => pos.get(a[other])![1] - pos.get(b[other])![1]);
-      return (sibs.indexOf(e) - (sibs.length - 1) / 2) * 8;
-    };
-    const fanOut = (n: string) => fwd.filter((x) => x.from === n).length;
-    const fanIn = (n: string) => fwd.filter((x) => x.to === n).length;
-    const cubic = (t: number, a: number, b: number, c: number, d: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d;
-    const edges = props.o.connections.flatMap((e, i) => {
-      if (e.from === e.to) return [];
-      const label = wrap(e.label, gap - 16, 11.5, 3);
-      const lw = Math.max(...label.map((l) => textW(l, 11.5))) + 12;
-      const [ax, ay] = pos.get(e.from)!;
-      const [bx, by] = pos.get(e.to)!;
-      let p: string;
-      let lx: number;
-      let ly: number;
-      if (rank.get(e.to)! > rank.get(e.from)!) {
-        const sx = ax + nw / 2;
-        const sy = ay + port(e, "from");
-        const ex = bx - nw / 2 - 2;
-        const ey = by + port(e, "to");
-        const k = (ex - sx) / 2;
-        p = `M${sx} ${sy} C ${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`;
-        // The label sits away from the crowded end: just short of the target when one piece fans out,
-        // just past the source when several feed one. Then it rides the line at that x.
-        lx = fanOut(e.from) > fanIn(e.to) ? Math.max((sx + ex) / 2, ex - lw / 2 - 6) : fanIn(e.to) > fanOut(e.from) ? Math.min((sx + ex) / 2, sx + lw / 2 + 6) : (sx + ex) / 2;
-        let t = 0.5;
-        for (let lo = 0, hi = 1, n = 0; n < 20; n++) {
-          t = (lo + hi) / 2;
-          if (cubic(t, sx, sx + k, ex - k, ex) < lx) lo = t;
-          else hi = t;
-        }
-        ly = cubic(t, sy, sy, ey, ey);
-      } else {
-        // Back (or across one column): out of the bottom of one box, under, into the bottom of the other.
-        const dip = Math.max(ay, by) + nh / 2 + 44;
-        p = `M${ax} ${ay + nh / 2} C ${ax} ${dip}, ${bx} ${dip}, ${bx} ${by + nh / 2 + 2}`;
-        lx = (ax + bx) / 2;
-        ly = (ay + nh / 2) / 8 + (3 * dip) / 4 + (by + nh / 2) / 8;
-      }
-      return [{ i, from: e.from, to: e.to, p, lx, ly, label, lw }];
+    cols.forEach((col, r) => col.forEach((n, i) => pos.set(n, [PAD + nw / 2 + r * (nw + gap), PAD + rowH / 2 + (i + (tallest - col.length) / 2) * rowH])));
+    return { nw, pos, labelW: Math.max(84, Math.min(170, gap - 12)) };
+  });
+  const pos = createMemo(() => {
+    const m = new Map(base().pos);
+    for (const [n, xy] of Object.entries(moved())) if (m.has(n)) m.set(n, xy);
+    return m;
+  });
+  const layout = createMemo(() => {
+    const { nw, labelW } = base();
+    const P = pos();
+    const live = props.o.connections.map((e, i) => ({ ...e, i })).filter((e) => e.from !== e.to && P.has(e.from) && P.has(e.to));
+    // Which side of each box a line leaves or enters: left/right when the boxes are apart sideways, else top/bottom.
+    type Side = "l" | "r" | "t" | "b";
+    const sides = live.map((e) => {
+      const [ax, ay] = P.get(e.from)!;
+      const [bx, by] = P.get(e.to)!;
+      const dx = bx - ax;
+      const dy = by - ay;
+      if (Math.abs(dx) > nw + 24 || Math.abs(dx) - nw / 2 > Math.abs(dy) - NH / 2) return dx >= 0 ? (["r", "l"] as const) : (["l", "r"] as const);
+      return dy >= 0 ? (["b", "t"] as const) : (["t", "b"] as const);
     });
-    return { W, H, nw, nh, pos, edges, comps };
+    // Spread the lines sharing one side of one box, ordered by where their other end is, so a fan doesn't start in one point.
+    const offset = new Map<string, number>();
+    const groups = new Map<string, Array<{ k: string; along: number }>>();
+    live.forEach((e, j) => {
+      for (const end of [0, 1] as const) {
+        const node = end ? e.to : e.from;
+        const other = P.get(end ? e.from : e.to)!;
+        const side: Side = sides[j]![end];
+        const g = `${node}|${side}`;
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g)!.push({ k: `${j}|${end}`, along: side === "l" || side === "r" ? other[1] : other[0] });
+      }
+    });
+    for (const g of groups.values()) {
+      g.sort((a, b) => a.along - b.along);
+      g.forEach((x, i) => offset.set(x.k, (i - (g.length - 1) / 2) * 10));
+    }
+    const portAt = (node: string, side: Side, off: number, inset: number): [number, number] => {
+      const [x, y] = P.get(node)!;
+      if (side === "r") return [x + nw / 2 + inset, y + off];
+      if (side === "l") return [x - nw / 2 - inset, y + off];
+      if (side === "b") return [x + off, y + NH / 2 + inset];
+      return [x + off, y - NH / 2 - inset];
+    };
+    const dir = (side: Side): [number, number] => (side === "r" ? [1, 0] : side === "l" ? [-1, 0] : side === "b" ? [0, 1] : [0, -1]);
+    const edges = live.map((e, j) => {
+      const [s0, s1] = sides[j]!;
+      const [sx, sy] = portAt(e.from, s0, offset.get(`${j}|0`)!, 0);
+      const [ex, ey] = portAt(e.to, s1, offset.get(`${j}|1`)!, 2);
+      const k = Math.max(24, (s0 === "l" || s0 === "r" ? Math.abs(ex - sx) : Math.abs(ey - sy)) / 2);
+      const [d0x, d0y] = dir(s0);
+      const [d1x, d1y] = dir(s1);
+      const c1: [number, number] = [sx + d0x * k, sy + d0y * k];
+      const c2: [number, number] = [ex + d1x * k, ey + d1y * k];
+      const label = wrap(e.label, labelW, 11.5, 3);
+      const lw = Math.max(...label.map((l) => textW(l, 11.5))) + 12;
+      const lh = label.length * 13 + 4;
+      return {
+        i: e.i,
+        from: e.from,
+        to: e.to,
+        p: `M${sx} ${sy} C ${c1[0]} ${c1[1]}, ${c2[0]} ${c2[1]}, ${ex} ${ey}`,
+        // The curve's midpoint, so the label is on its own line.
+        lx: (sx + 3 * c1[0] + 3 * c2[0] + ex) / 8,
+        ly: (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8,
+        label,
+        lw,
+        lh,
+      };
+    });
+    // Nudge labels that would sit on each other apart vertically.
+    for (let pass = 0; pass < 12; pass++) {
+      let any = false;
+      for (let a = 0; a < edges.length; a++)
+        for (let b = a + 1; b < edges.length; b++) {
+          const A = edges[a]!;
+          const B = edges[b]!;
+          const ox = (A.lw + B.lw) / 2 + 4 - Math.abs(A.lx - B.lx);
+          const oy = (A.lh + B.lh) / 2 + 4 - Math.abs(A.ly - B.ly);
+          if (ox > 0 && oy > 0) {
+            const s = A.ly <= B.ly ? 1 : -1;
+            A.ly -= (s * oy) / 2;
+            B.ly += (s * oy) / 2;
+            any = true;
+          }
+        }
+      if (!any) break;
+    }
+    const xs = [...P.values()].map(([x]) => x);
+    const ys = [...P.values()].map(([, y]) => y);
+    const W = Math.max(...xs.map((x) => x + nw / 2), ...edges.map((e) => e.lx + e.lw / 2)) + PAD;
+    const H = Math.max(...ys.map((y) => y + NH / 2), ...edges.map((e) => e.ly + e.lh / 2)) + PAD;
+    return { W, H, nw, edges };
   });
   const on = (n: string) => props.hot === n;
+  const isMoved = () => Object.keys(moved()).length > 0;
+  const reset = () => {
+    setMoved({});
+    saveJson(props.saveKey, {});
+  };
+  const startDrag = (name: string, ev: PointerEvent) => {
+    if (ev.button !== 0) return;
+    const el = ev.currentTarget as SVGGElement;
+    el.setPointerCapture(ev.pointerId);
+    const [x0, y0] = pos().get(name)!;
+    const cx = ev.clientX;
+    const cy = ev.clientY;
+    const { nw } = base();
+    setDragging(name);
+    const move = (e: PointerEvent) => {
+      const x = Math.max(PAD + nw / 2, x0 + e.clientX - cx);
+      const y = Math.max(PAD + NH / 2, y0 + e.clientY - cy);
+      setMoved((m) => ({ ...m, [name]: [Math.round(x), Math.round(y)] }));
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setDragging(null);
+      saveJson(props.saveKey, moved());
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
   return (
-    <svg ref={ref} class="walk-diag arch" width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Architecture diagram">
-      <defs>
-        <marker id="ar-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
-          <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-mu)" }} />
-        </marker>
-        <marker id="ar-h" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
-          <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-pk)" }} />
-        </marker>
-      </defs>
-      <For each={layout().edges}>
-        {(e) => {
-          const lit = () => on(e.from) || on(e.to);
-          const w = e.lw;
-          const h = e.label.length * 13 + 4;
-          return (
-            <g class="arch-edge" classList={{ lit: lit() }}>
-              <path class="l" d={e.p} marker-end={lit() ? "url(#ar-h)" : "url(#ar-a)"} />
-              <rect class="lab-bg" x={e.lx - w / 2} y={e.ly - h / 2} width={w} height={h} rx={6} />
-              <For each={e.label}>
-                {(l, i) => (
-                  <text class="lab" text-anchor="middle" x={e.lx} y={e.ly - h / 2 + 11 + i() * 13}>
-                    {l}
-                  </text>
-                )}
-              </For>
-            </g>
-          );
-        }}
-      </For>
-      <For each={layout().comps}>
-        {(c) => {
-          const xy = () => layout().pos.get(c.name)!;
-          return (
-            <g class={`arch-node ${c.change}`} classList={{ lit: on(c.name) }} onMouseEnter={() => props.setHot(c.name)} onMouseLeave={() => props.setHot(null)}>
-              <rect x={xy()[0] - layout().nw / 2} y={xy()[1] - layout().nh / 2} width={layout().nw} height={layout().nh} rx={12} />
-              <text class="name" text-anchor="middle" x={xy()[0]} y={xy()[1] - 1}>
-                {wrap(c.name, layout().nw - 20, 13, 1)[0]}
-              </text>
-              <text class="tag" text-anchor="middle" x={xy()[0]} y={xy()[1] + 14}>
-                {CHANGE[c.change].label.toUpperCase()}
-              </text>
-            </g>
-          );
-        }}
-      </For>
-    </svg>
+    <div class="relative">
+      <Show when={isMoved()}>
+        <button class="absolute -top-3 -right-3 z-10 inline-flex items-center gap-1 rounded-full bg-hov px-2.5 py-1 text-[11.5px] font-semibold text-mu hover:text-tx" title="Put the boxes back where they started" onClick={reset}>
+          <Icon name="restart_alt" class="text-[14px]" />
+          Reset layout
+        </button>
+      </Show>
+      <svg ref={ref} class="walk-diag arch block" classList={{ dragging: !!dragging() }} width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Architecture diagram">
+        <defs>
+          <marker id="ar-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-mu)" }} />
+          </marker>
+          <marker id="ar-h" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-pk)" }} />
+          </marker>
+        </defs>
+        <For each={layout().edges}>
+          {(e) => {
+            const lit = () => on(e.from) || on(e.to);
+            return (
+              <g class="arch-edge" classList={{ lit: lit() }}>
+                <path class="l" d={e.p} marker-end={lit() ? "url(#ar-h)" : "url(#ar-a)"} />
+              </g>
+            );
+          }}
+        </For>
+        <For each={props.o.components}>
+          {(c) => {
+            const xy = () => pos().get(c.name) ?? [0, 0];
+            const nw = () => layout().nw;
+            return (
+              <g
+                class={`arch-node ${c.change}`}
+                classList={{ lit: on(c.name), grabbed: dragging() === c.name }}
+                onMouseEnter={() => props.setHot(c.name)}
+                onMouseLeave={() => dragging() !== c.name && props.setHot(null)}
+                onPointerDown={(ev) => startDrag(c.name, ev)}
+              >
+                <title>Drag to move</title>
+                <rect x={xy()[0] - nw() / 2} y={xy()[1] - NH / 2} width={nw()} height={NH} rx={12} />
+                <text class="name" text-anchor="middle" x={xy()[0]} y={xy()[1] - 1}>
+                  {wrap(c.name, nw() - 20, 13, 1)[0]}
+                </text>
+                <text class="tag" text-anchor="middle" x={xy()[0]} y={xy()[1] + 14}>
+                  {CHANGE[c.change].label.toUpperCase()}
+                </text>
+              </g>
+            );
+          }}
+        </For>
+        <For each={layout().edges}>
+          {(e) => {
+            const lit = () => on(e.from) || on(e.to);
+            return (
+              <g class="arch-edge" classList={{ lit: lit() }}>
+                <rect class="lab-bg" x={e.lx - e.lw / 2} y={e.ly - e.lh / 2} width={e.lw} height={e.lh} rx={6} />
+                <For each={e.label}>
+                  {(l, i) => (
+                    <text class="lab" text-anchor="middle" x={e.lx} y={e.ly - e.lh / 2 + 11 + i() * 13}>
+                      {l}
+                    </text>
+                  )}
+                </For>
+              </g>
+            );
+          }}
+        </For>
+      </svg>
+    </div>
   );
 }
 
