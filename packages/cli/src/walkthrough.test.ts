@@ -105,8 +105,8 @@ describe("checkOverview", () => {
         before: "b",
         after: "a",
         components: [
-          { name: "Top-ups", role: "r", change: "changed", files: ["service.go", "internal/topups/service.go", "nope.go"] },
-          { name: "Stripe", role: "r", change: "unchanged", files: [] },
+          { name: "Top-ups", role: "r", kind: "code", change: "changed", files: ["service.go", "internal/topups/service.go", "nope.go"] },
+          { name: "Stripe", role: "r", kind: "external", change: "unchanged", files: [] },
         ],
         connections: [
           { from: "Top-ups", to: "Stripe", label: "creates payment" },

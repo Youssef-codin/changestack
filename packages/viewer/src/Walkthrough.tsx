@@ -6,7 +6,7 @@ import { anchorKey, anchorOf, type Side } from "./drafts";
 import type { FlagItem, RabbitItem } from "./model";
 import { ComposerNote, DraftNote, FlagNote, RabbitNote } from "./notes";
 import { commentPrefix, highlight } from "./highlight";
-import { Icon, type IconName } from "./icons";
+import { Icon, type IconName, iconPaths } from "./icons";
 import { loadJson, saveJson } from "./model";
 import { useStore } from "./store";
 import { TopBar } from "./ui";
@@ -391,7 +391,10 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
           <Show when={o().components.length}>
             <section>
               <div class={label}>How it fits together</div>
-              <p class="m-0 mt-1 text-[13px] text-mu">The pieces this PR builds or touches, and who calls whom.</p>
+              <p class="m-0 mt-1 max-w-[78ch] text-[13px] text-mu">
+                Each box is one part of the system. An arrow points from the part that calls or sends, to the part that receives, and its label says what passes along it.
+                Hover a box to light up its connections and its card below.
+              </p>
               <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
                 <ArchDiagram o={o()} hot={hot()} setHot={setHot} saveKey={`changestack:arch:${props.w.pr}:${props.w.diffHash.slice(0, 16)}`} />
               </div>
@@ -509,7 +512,8 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
   const [paneW, ref] = useParentWidth(760);
   const [moved, setMoved] = createSignal<Record<string, [number, number]>>(loadJson(props.saveKey, {}));
   const [dragging, setDragging] = createSignal<string | null>(null);
-  const NH = 48;
+  const NH = 54;
+  const tagOf = (c: Overview["components"][number]) => `${CHANGE[c.change].label} · ${PIECE[c.kind].label}`.toUpperCase();
   const PAD = 16;
   const base = createMemo(() => {
     const names = props.o.components.map((c) => c.name);
@@ -529,13 +533,16 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       }
       col.forEach((n, i) => at.set(n, i - (col.length - 1) / 2));
     });
-    const nw = Math.max(132, ...names.map((n) => Math.min(200, textW(n, 13) + 36)));
-    const gap = ncols > 1 ? Math.max(92, Math.min(180, (paneW() - 2 * PAD - nw * ncols) / (ncols - 1))) : 0;
+    const nw = Math.max(
+      140,
+      ...props.o.components.map((c) => Math.min(220, Math.max(textW(c.name, 13) + 58, textW(tagOf(c), 9.5) * 1.12 + 28))),
+    );
+    const gap = ncols > 1 ? Math.max(80, Math.min(180, (paneW() - 2 * PAD - nw * ncols) / (ncols - 1))) : 0;
     const rowH = 92;
     const tallest = Math.max(1, ...cols.map((c) => c.length));
     const pos = new Map<string, [number, number]>();
     cols.forEach((col, r) => col.forEach((n, i) => pos.set(n, [PAD + nw / 2 + r * (nw + gap), PAD + rowH / 2 + (i + (tallest - col.length) / 2) * rowH])));
-    return { nw, pos, labelW: Math.max(84, Math.min(170, gap - 12)) };
+    return { nw, pos, labelW: Math.max(76, Math.min(170, gap - 12)) };
   });
   const pos = createMemo(() => {
     const m = new Map(base().pos);
@@ -590,7 +597,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       const [d1x, d1y] = dir(s1);
       const c1: [number, number] = [sx + d0x * k, sy + d0y * k];
       const c2: [number, number] = [ex + d1x * k, ey + d1y * k];
-      const label = wrap(e.label, labelW, 11.5, 3);
+      const label = wrap(e.label, labelW, 11.5, 4);
       const lw = Math.max(...label.map((l) => textW(l, 11.5))) + 12;
       const lh = label.length * 13 + 4;
       return {
@@ -631,6 +638,8 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
     return { W, H, nw, edges };
   });
   const on = (n: string) => props.hot === n;
+  /** Too wide for the pane: draw it smaller rather than scroll sideways. */
+  const scale = () => Math.min(1, paneW() / layout().W);
   const isMoved = () => Object.keys(moved()).length > 0;
   const reset = () => {
     setMoved({});
@@ -644,10 +653,11 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
     const cx = ev.clientX;
     const cy = ev.clientY;
     const { nw } = base();
+    const k = scale();
     setDragging(name);
     const move = (e: PointerEvent) => {
-      const x = Math.max(PAD + nw / 2, x0 + e.clientX - cx);
-      const y = Math.max(PAD + NH / 2, y0 + e.clientY - cy);
+      const x = Math.max(PAD + nw / 2, x0 + (e.clientX - cx) / k);
+      const y = Math.max(PAD + NH / 2, y0 + (e.clientY - cy) / k);
       setMoved((m) => ({ ...m, [name]: [Math.round(x), Math.round(y)] }));
     };
     const up = () => {
@@ -669,7 +679,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
           Reset layout
         </button>
       </Show>
-      <svg ref={ref} class="walk-diag arch block" classList={{ dragging: !!dragging() }} width={layout().W} height={layout().H} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Architecture diagram">
+      <svg ref={ref} class="walk-diag arch block" classList={{ dragging: !!dragging() }} width={layout().W * scale()} height={layout().H * scale()} viewBox={`0 0 ${layout().W} ${layout().H}`} role="img" aria-label="Architecture diagram">
         <defs>
           <marker id="ar-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
             <path d="M0 0 L10 5 L0 10 z" style={{ fill: "var(--color-mu)" }} />
@@ -700,14 +710,28 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
                 onMouseLeave={() => dragging() !== c.name && props.setHot(null)}
                 onPointerDown={(ev) => startDrag(c.name, ev)}
               >
-                <title>Drag to move</title>
-                <rect x={xy()[0] - nw() / 2} y={xy()[1] - NH / 2} width={nw()} height={NH} rx={12} />
-                <text class="name" text-anchor="middle" x={xy()[0]} y={xy()[1] - 1}>
-                  {wrap(c.name, nw() - 20, 13, 1)[0]}
-                </text>
-                <text class="tag" text-anchor="middle" x={xy()[0]} y={xy()[1] + 14}>
-                  {CHANGE[c.change].label.toUpperCase()}
-                </text>
+                <title>{`${c.name}: ${c.role}\n(drag to move)`}</title>
+                <NodeShape kind={c.kind} x={xy()[0] - nw() / 2} y={xy()[1] - NH / 2} w={nw()} h={NH} />
+                {(() => {
+                  // Content sits a little lower in a cylinder or a window, under the lid or the title bar.
+                  const dy = c.kind === "database" || c.kind === "screen" ? 4 : 0;
+                  const name = () => wrap(c.name, nw() - 48, 13, 1)[0]!;
+                  const tw = () => textW(name(), 13);
+                  const ix = () => xy()[0] - (tw() + 20) / 2;
+                  return (
+                    <>
+                      <svg class="ico" x={ix()} y={xy()[1] - 14 + dy} width={15} height={15} viewBox="0 -960 960 960">
+                        <For each={iconPaths(PIECE[c.kind].icon)}>{(d) => <path d={d} />}</For>
+                      </svg>
+                      <text class="name" x={ix() + 20} y={xy()[1] - 2 + dy}>
+                        {name()}
+                      </text>
+                      <text class="tag" text-anchor="middle" x={xy()[0]} y={xy()[1] + 14 + dy}>
+                        {tagOf(c)}
+                      </text>
+                    </>
+                  );
+                })()}
               </g>
             );
           }}
@@ -730,6 +754,68 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
           }}
         </For>
       </svg>
+      <Legend kinds={[...new Set(props.o.components.map((c) => c.kind))]} changes={[...new Set(props.o.components.map((c) => c.change))]} />
+    </div>
+  );
+}
+
+/** A piece's outline: a cylinder for a data store, a window for a screen, a pill for an outside service. */
+function NodeShape(props: { kind: Overview["components"][number]["kind"]; x: number; y: number; w: number; h: number }) {
+  const ry = 6;
+  return (
+    <Switch fallback={<rect class="shape" x={props.x} y={props.y} width={props.w} height={props.h} rx={props.kind === "job" ? 4 : 12} />}>
+      <Match when={props.kind === "database"}>
+        <path
+          class="shape"
+          d={`M${props.x} ${props.y + ry} A ${props.w / 2} ${ry} 0 0 1 ${props.x + props.w} ${props.y + ry} V ${props.y + props.h - ry} A ${props.w / 2} ${ry} 0 0 1 ${props.x} ${props.y + props.h - ry} Z`}
+        />
+        <path class="deco" d={`M${props.x} ${props.y + ry} A ${props.w / 2} ${ry} 0 0 0 ${props.x + props.w} ${props.y + ry}`} />
+      </Match>
+      <Match when={props.kind === "external"}>
+        <rect class="shape" x={props.x} y={props.y} width={props.w} height={props.h} rx={props.h / 2} />
+      </Match>
+      <Match when={props.kind === "screen"}>
+        <rect class="shape" x={props.x} y={props.y} width={props.w} height={props.h} rx={6} />
+        <line class="deco" x1={props.x} x2={props.x + props.w} y1={props.y + 10} y2={props.y + 10} />
+        <For each={[0, 1, 2]}>{(i) => <circle class="dot" cx={props.x + 8 + i * 6} cy={props.y + 5} r={1.6} />}</For>
+      </Match>
+    </Switch>
+  );
+}
+
+/** What the colours, outlines and arrows mean, for only what this diagram uses. */
+function Legend(props: { kinds: Array<Overview["components"][number]["kind"]>; changes: Array<Overview["components"][number]["change"]> }) {
+  const has = (c: string) => (props.changes as string[]).includes(c);
+  const item = "inline-flex items-center gap-1.5";
+  return (
+    <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-ln pt-3 text-[12px] text-mu">
+      <Show when={has("changed")}>
+        <span class={item}>
+          <span class="h-3 w-4 rounded-[4px] border-[1.5px] border-pk" /> Changed by this PR
+        </span>
+      </Show>
+      <Show when={has("added")}>
+        <span class={item}>
+          <span class="h-3 w-4 rounded-[4px] border-[1.5px] border-addt" /> New in this PR
+        </span>
+      </Show>
+      <Show when={has("unchanged")}>
+        <span class={item}>
+          <span class="h-3 w-4 rounded-[4px] border-[1.5px] border-dashed border-mu" /> Not touched, shown for context
+        </span>
+      </Show>
+      <span class="h-3 w-px bg-ln" />
+      <For each={props.kinds}>
+        {(k) => (
+          <span class={item}>
+            <Icon name={PIECE[k].icon} class="text-[14px]" /> {PIECE[k].label}
+          </span>
+        )}
+      </For>
+      <span class="flex-1" />
+      <span class={item}>
+        <Icon name="drag_pan" class="text-[14px]" /> Drag boxes to rearrange
+      </span>
     </div>
   );
 }
@@ -1218,6 +1304,14 @@ const colKey = (ref: string) => {
   return i < 0 ? sqlName(ref) : `${sqlName(ref.slice(0, i))}.${sqlName(ref.slice(i + 1))}`;
 };
 
+/** What each sort of piece is called, and the icon drawn in its box. */
+const PIECE: Record<Overview["components"][number]["kind"], { label: string; icon: IconName }> = {
+  code: { label: "Code", icon: "deployed_code" },
+  screen: { label: "Screen", icon: "web" },
+  job: { label: "Background job", icon: "schedule" },
+  database: { label: "Data store", icon: "database" },
+  external: { label: "Outside service", icon: "public" },
+};
 const CHANGE_TAG: Record<string, { label: string; cls: string } | undefined> = {
   added: { label: "new", cls: "bg-add text-addt" },
   changed: { label: "changed", cls: "bg-pkbg text-pkink" },

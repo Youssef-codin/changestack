@@ -631,26 +631,39 @@ details.fold:not([open])::details-content {
 .walk-diag.arch .arch-node.grabbed {
   cursor: grabbing;
 }
-.walk-diag.arch .arch-node.grabbed rect {
+.walk-diag.arch .arch-node.grabbed .shape {
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35));
 }
-.walk-diag.arch .arch-node rect {
+.walk-diag.arch .arch-node :is(.shape, .deco) {
   fill: var(--color-sf);
   stroke: var(--color-tline);
   stroke-width: 1.5;
 }
-.walk-diag.arch .arch-node.added rect {
+.walk-diag.arch .arch-node.added :is(.shape, .deco) {
   stroke: var(--color-addt);
 }
-.walk-diag.arch .arch-node.changed rect {
+.walk-diag.arch .arch-node.changed :is(.shape, .deco) {
   stroke: var(--color-pk);
 }
-.walk-diag.arch .arch-node.unchanged rect {
+.walk-diag.arch .arch-node.unchanged .shape {
   stroke-dasharray: 5 4;
 }
-.walk-diag.arch .arch-node.lit rect {
+.walk-diag.arch .arch-node.lit :is(.shape, .deco) {
   stroke: var(--color-pk);
   stroke-width: 2.5;
+}
+.walk-diag.arch .arch-node .deco {
+  fill: none;
+}
+.walk-diag.arch .arch-node .dot,
+.walk-diag.arch .arch-node .ico {
+  fill: var(--color-mu);
+}
+.walk-diag.arch .arch-node.added .ico {
+  fill: var(--color-addt);
+}
+.walk-diag.arch .arch-node.changed .ico {
+  fill: var(--color-pk);
 }
 .walk-diag.arch .arch-node .name {
   font-size: 13px;

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { type LineRef, type Overview, type RefReport, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
+import { guessKind, type LineRef, type Overview, type RefReport, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
 import { GENERATED } from "./condense";
 import type { PullRequest } from "./gh";
 import type { FileDiff } from "./git";
@@ -30,7 +30,7 @@ const SYSTEM = `You help a human review a pull request written by an AI coding a
 
 Start with the overview, the page the reviewer reads before any step. The steps go deep; the overview is what lets someone who has never seen this codebase follow them:
 - summary: what the PR does and why, in plain words. before and after: what a user or caller sees change.
-- components: the pieces of the system this PR builds or touches, named the way a teammate would at a whiteboard (a service, a module, a table, a screen, an external API), grouped by what they do rather than one per file. Include an unchanged piece only when a changed one talks to it. List each piece's changed files.
+- components: the pieces of the system this PR builds or touches, named the way a teammate would at a whiteboard (a service, a module, a table, a screen, an external API), grouped by what they do rather than one per file. Give each its kind (code, screen, job, database, external) so the diagram can draw it as what it is. Include an unchanged piece only when a changed one talks to it. List each piece's changed files.
 - connections: who calls or feeds whom, in the direction of the call or the data, each with a short label. Together the pieces and connections are the architecture diagram, so keep it readable: at most 8 pieces.
 - concepts: terms from the domain or the codebase that the steps use and a newcomer wouldn't know. Leave it empty rather than define the obvious.
 - Describe only what the diff and session show. Don't guess at parts of the system you can't see.
@@ -231,7 +231,10 @@ export function loadWalkthrough(root: string, pr: number, hash: string): Walkthr
   const path = walkthroughCachePath(root, pr, hash);
   if (!existsSync(path)) return null;
   try {
-    const parsed = Walkthrough.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    // Cached before pieces had a kind: guess one rather than pay for the walkthrough again.
+    for (const c of raw?.overview?.components ?? []) if (c && typeof c === "object" && !("kind" in c)) c.kind = guessKind(c);
+    const parsed = Walkthrough.safeParse(raw);
     return parsed.success && parsed.data.diffHash === hash ? parsed.data : null;
   } catch {
     return null;

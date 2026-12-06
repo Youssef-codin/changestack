@@ -443,6 +443,24 @@ export const StepDraft = z.object({
 });
 export type StepDraft = z.infer<typeof StepDraft>;
 
+/** What sort of thing a piece is, so the diagram can draw a database as a database. */
+export const ComponentKind = z
+  .enum(["code", "screen", "job", "database", "external"])
+  .describe(
+    "code: a module or service in this codebase; screen: a page, screen or UI a person sees; job: something that runs on a schedule or in the background; database: a database, table, cache, file store or on-device storage; external: a third-party service or API outside this codebase",
+  );
+export type ComponentKind = z.infer<typeof ComponentKind>;
+
+/** For walkthroughs cached before pieces had a kind: a guess from the name, good enough to draw. */
+export function guessKind(c: { name: string; change: string; files: string[] }): ComponentKind {
+  const n = c.name.toLowerCase();
+  if (/postgres|mysql|sqlite|maria|mongo|redis|dynamo|database|\bdb\b|table|storage|store$|bucket|\bs3\b|cache|ledger/.test(n)) return "database";
+  if (/\b(job|cron|worker|scheduler|cleanup|rotation|sweeper|queue consumer)\b/.test(n)) return "job";
+  if (/screen|page|view|\bui\b|dashboard|modal|sheet|form/.test(n)) return "screen";
+  if (/google|stripe|github|apple|twilio|sendgrid|\baws\b|firebase|openai|anthropic|slack|paypal|auth0|okta|mailgun|resend/.test(n)) return "external";
+  return "code";
+}
+
 /** The page before the steps: the PR from above, so the steps have somewhere to hang. */
 export const Overview = z.object({
   summary: z.string().describe("What the PR does and why, 2 to 4 sentences, for a reader who has never seen this codebase"),
@@ -453,6 +471,7 @@ export const Overview = z.object({
       z.object({
         name: z.string().describe("A short name for a piece of the system, 1 to 3 words, e.g. \"Top-up API\", \"Ledger\", \"Stripe\""),
         role: z.string().describe("What it does in this change, one sentence, at most ~20 words"),
+        kind: ComponentKind,
         change: z.enum(["added", "changed", "unchanged"]).describe("added: the PR creates it; changed: the PR edits it; unchanged: shown only because a changed piece talks to it"),
         files: z.array(z.string()).describe("Changed files that make up this piece, paths exactly as in the diff; empty for an unchanged or external piece"),
       }),
