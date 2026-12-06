@@ -634,22 +634,32 @@ details.fold:not([open])::details-content {
 .walk-diag.arch .arch-node.grabbed .shape {
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35));
 }
+/* One hue per kind of piece; the box is a tint of it, the outline and icon the hue itself. */
+.k-code {
+  --k: light-dark(#2f6fd6, #6ea8fe);
+}
+.k-screen {
+  --k: light-dark(#8a3fd1, #c084fc);
+}
+.k-job {
+  --k: light-dark(#b26b00, #f5a524);
+}
+.k-database {
+  --k: light-dark(#13804f, #34d399);
+}
+.k-external {
+  --k: light-dark(#5b6472, #a3acba);
+}
+.arch-key .icon {
+  color: var(--k);
+}
 .walk-diag.arch .arch-node :is(.shape, .deco) {
-  fill: var(--color-sf);
-  stroke: var(--color-tline);
+  fill: color-mix(in oklab, var(--k) 10%, var(--color-sf));
+  stroke: color-mix(in oklab, var(--k) 55%, transparent);
   stroke-width: 1.5;
 }
-.walk-diag.arch .arch-node.added :is(.shape, .deco) {
-  stroke: var(--color-addt);
-}
-.walk-diag.arch .arch-node.changed :is(.shape, .deco) {
-  stroke: var(--color-pk);
-}
-.walk-diag.arch .arch-node.unchanged .shape {
-  stroke-dasharray: 5 4;
-}
 .walk-diag.arch .arch-node.lit :is(.shape, .deco) {
-  stroke: var(--color-pk);
+  stroke: var(--k);
   stroke-width: 2.5;
 }
 .walk-diag.arch .arch-node .deco {
@@ -657,26 +667,15 @@ details.fold:not([open])::details-content {
 }
 .walk-diag.arch .arch-node .dot,
 .walk-diag.arch .arch-node .ico {
-  fill: var(--color-mu);
-}
-.walk-diag.arch .arch-node.added .ico {
-  fill: var(--color-addt);
-}
-.walk-diag.arch .arch-node.changed .ico {
-  fill: var(--color-pk);
+  fill: var(--k);
 }
 .walk-diag.arch .arch-node .name {
   font-size: 13px;
   font-weight: 600;
 }
-.walk-diag.arch .arch-node .tag {
+.walk-diag.arch .arch-node .role {
   fill: var(--color-mu);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-.walk-diag.arch .arch-node.added .tag {
-  fill: var(--color-addt);
+  font-size: 11.5px;
 }
 .walk-diag.arch .arch-edge .l {
   stroke: var(--color-mu);

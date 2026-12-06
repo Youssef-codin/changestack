@@ -56,7 +56,6 @@ import i_public from "@material-symbols/svg-400/sharp/public.svg?raw";
 import i_web from "@material-symbols/svg-400/sharp/web.svg?raw";
 import i_schedule from "@material-symbols/svg-400/sharp/schedule.svg?raw";
 import i_deployed_code from "@material-symbols/svg-400/sharp/deployed_code.svg?raw";
-import i_drag_pan from "@material-symbols/svg-400/sharp/drag_pan.svg?raw";
 import i_restart_alt from "@material-symbols/svg-400/sharp/restart_alt.svg?raw";
 import i_content_copy from "@material-symbols/svg-400/sharp/content_copy.svg?raw";
 import i_open_in_new from "@material-symbols/svg-400/sharp/open_in_new.svg?raw";
@@ -137,7 +136,6 @@ const ICONS = {
   "layers": i_layers,
   "close": i_close,
   "restart_alt": i_restart_alt,
-  "drag_pan": i_drag_pan,
   "public": i_public,
   "web": i_web,
   "schedule": i_schedule,
