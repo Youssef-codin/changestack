@@ -15,7 +15,7 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "8";
+const PROMPT_VERSION = "9";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -34,7 +34,7 @@ Start with the overview, the page the reviewer reads before any step. The steps 
 - components and connections: the architecture diagram, drawn the way a senior engineer would sketch it on a whiteboard. It is drawn in rows: entry points on top, the code they call below them, tables and other stores on the bottom row. So:
   - Start with what triggers the work (kind entry): the API routes or handlers, an incoming webhook, a scheduler tick, a CLI command, a user action. Group routes by what they serve; one "API" box is fine.
   - Then the services and modules, named the way a teammate would ("Transfer service", "Ledger"), grouped by feature or responsibility rather than one per file.
-  - Give each table the PR creates or writes its own piece (kind database), named exactly as the table (e.g. "ledger_entries"). With more than 5 tables, group the minor ones.
+  - Give each table that a piece in the diagram reads or writes its own piece (kind database), named exactly as the table (e.g. "ledger_entries"). Leave out a table the PR creates but nothing in it uses yet: the schema diagram shows it. With more than 5 tables, group the minor ones.
   - Leave out plumbing: transaction helpers, pagination, config, logging, error types, DTOs, wiring. They are not pieces; mention them in a tagline or a label if they matter ("in one tx").
   - Include an unchanged piece only when a changed one talks to it. An interface with implementations is one piece for the interface plus one per implementation, each connected to it with the label "implements".
   - Mark the one piece the PR is really about with focus (the core the others lean on), and the connections on the path that matters most as critical (money moving, balances changing, access being checked). Usually 1 to 3 critical connections.

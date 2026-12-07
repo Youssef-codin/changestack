@@ -599,6 +599,12 @@ function segHitsRect([x1, y1, x2, y2]: [number, number, number, number], r: { x:
   return true;
 }
 
+/** What the diagram shows: every piece but a table nothing here uses yet, which only the schema diagram shows. */
+function archView(o: Overview): Overview {
+  const linked = new Set(archLinks(o).flatMap((e) => [e.from, e.to]));
+  return { ...o, components: o.components.filter((c) => c.kind !== "database" || linked.has(c.name)) };
+}
+
 const monoW = (t: string, size: number) => t.length * size * 0.6;
 
 /**
@@ -610,6 +616,7 @@ const monoW = (t: string, size: number) => t.length * size * 0.6;
  */
 function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: string | null) => void; saveKey: string }) {
   const [paneW, ref] = useParentWidth(760);
+  const o = createMemo(() => archView(props.o));
   const [moved, setMoved] = createSignal<Record<string, [number, number]>>(loadJson(props.saveKey, {}));
   const [dragging, setDragging] = createSignal<string | null>(null);
   const PAD = 16;
@@ -620,7 +627,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
   const boxes = createMemo(
     () =>
       new Map(
-        props.o.components.map((c) => {
+        o().components.map((c) => {
           if (c.kind === "database") return [c.name, { w: Math.max(124, monoW(c.name, 12.5) + 34), h: 36, tag: [] as string[] }];
           const tag = c.tagline ? wrap(c.tagline, MAXW - 28, 11.5, 2) : [];
           const w = Math.min(MAXW, Math.max(c.kind === "entry" ? 150 : 170, textW(c.name, 13.5) + 44, ...tag.map((l) => textW(l, 11.5) + 32)));
@@ -628,12 +635,12 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
         }),
       ),
   );
-  const piece = createMemo(() => new Map(props.o.components.map((c) => [c.name, c])));
+  const piece = createMemo(() => new Map(o().components.map((c) => [c.name, c])));
   const base = createMemo(() => {
-    const rows = archRows(props.o);
+    const rows = archRows(o());
     const B = boxes();
     const x = new Map<string, number>();
-    const nbrs = (n: string) => archLinks(props.o).flatMap((e) => (e.from === n ? [e.to] : e.to === n ? [e.from] : [])).filter((m) => m !== n && x.has(m));
+    const nbrs = (n: string) => archLinks(o()).flatMap((e) => (e.from === n ? [e.to] : e.to === n ? [e.from] : [])).filter((m) => m !== n && x.has(m));
     /** Lay a row out at the x each piece wants, in order, pushed apart where boxes would touch. */
     const place = (row: string[], want: (n: string) => number) => {
       const xs = row.map(want);
@@ -677,7 +684,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
   const layout = createMemo(() => {
     const P = pos();
     const B = boxes();
-    const live = archLinks(props.o)
+    const live = archLinks(o())
       .map((e, i) => ({ ...e, i }))
       .filter((e) => e.from !== e.to && P.has(e.from) && P.has(e.to));
     type Side = "l" | "r" | "t" | "b";
@@ -743,7 +750,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
         const t0 = Math.max(0.5, 1 - Math.min(GY / 2, Math.abs(dy) / 2) / Math.max(1, Math.abs(dy)));
         // Try both sides and a few heights; keep the spot that crosses the fewest other lines and boxes.
         let best = { score: Infinity, lx: 0, ly: 0, anchor: side as "start" | "end" };
-        for (const t of [t0, 0.5, t0 - 0.15, 0.35])
+        for (const t of [t0, 0.5, t0 - 0.15, 0.35, 0.25, 0.65, 0.8])
           for (const a of [side, side === "start" ? "end" : "start"] as const) {
             const px = sx + dx * t;
             const y = sy + dy * t;
@@ -751,7 +758,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
             const r = { x: a === "start" ? x : x - lw, y: y - lh / 2, w: lw, h: lh };
             const hits =
               ends.filter((s, k) => k !== j && segHitsRect(s, r)).length + rects.filter((b) => r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y).length;
-            const score = hits * 10 + (a === side ? 0 : 1) + (t === t0 ? 0 : 0.5);
+            const score = hits * 10 + (a === side ? 0 : 1) + Math.abs(t - t0);
             if (score < best.score) best = { score, lx: x, ly: y, anchor: a };
           }
         ({ lx, ly, anchor } = best);
@@ -862,7 +869,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
             );
           }}
         </For>
-        <For each={props.o.components}>
+        <For each={o().components}>
           {(c) => {
             const xy = () => pos().get(c.name) ?? [0, 0];
             const box = () => boxes().get(c.name)!;
@@ -917,7 +924,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
           }}
         </For>
       </svg>
-      <Legend o={props.o} />
+      <Legend o={o()} />
     </div>
   );
 }
