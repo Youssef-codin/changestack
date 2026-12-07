@@ -214,7 +214,7 @@ function Steps(props: { w: WalkthroughData }) {
         <Show when={cur() >= 0} fallback={<OverviewPage w={props.w} onGo={go} />}>
           <StepBar step={step()} index={cur()} count={props.w.steps.length} done={done().includes(cur())} onGo={go} onDone={toggleDone} />
           <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:overflow-hidden">
-            <ViewPane step={step()} index={cur()} lit={lit()} setLit={setLit} />
+            <ViewPane step={step()} index={cur()} lit={lit()} setLit={setLit} saveKey={`changestack:schema:${props.w.pr}:${props.w.diffHash.slice(0, 16)}:${cur()}`} />
             <CodePane step={step()} lit={lit()} />
           </div>
         </Show>
@@ -353,7 +353,7 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
   const openRef: Link = (_id, refs) => ({
     onClick: () => refs[0] && s.go("review", { file: refs[0].file, side: "new", line: refs[0].start }),
   });
-  const label ="text-[11px] font-semibold tracking-[.05em] text-mu uppercase";
+  const label = "text-[11px] font-semibold tracking-[.05em] text-mu uppercase";
   return (
     <>
       <div class="flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-ln px-4 py-2 sm:px-5">
@@ -447,7 +447,7 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
                   code.
                 </p>
                 <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
-                  <Schema d={d()} link={openRef} />
+                  <Schema d={d()} link={openRef} saveKey={`changestack:schema:${props.w.pr}:${props.w.diffHash.slice(0, 16)}:overview`} />
                 </div>
               </section>
             )}
@@ -821,7 +821,7 @@ function Legend(props: { kinds: Array<Overview["components"][number]["kind"]> })
 
 /* ---------- the view ---------- */
 
-function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l: Lit) => void }) {
+function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l: Lit) => void; saveKey: string }) {
   const views = (): View[] =>
     // `!= null`: walkthroughs cached before a view existed don't have its field.
     (["pseudo", "schema", "sequence", "states", "example"] as View[]).filter((v) => v === "pseudo" || props.step[v] != null);
@@ -880,7 +880,7 @@ function ViewPane(props: { step: StepDraft; index: number; lit: Lit; setLit: (l:
           <Match when={view() === "sequence" && props.step.sequence}>{(d) => <Sequence d={d()} link={link} />}</Match>
           <Match when={view() === "states" && props.step.states}>{(d) => <States d={d()} link={link} />}</Match>
           <Match when={view() === "example" && props.step.example}>{(d) => <Example d={d()} link={link} />}</Match>
-          <Match when={view() === "schema" && props.step.schema}>{(d) => <Schema d={d()} link={link} />}</Match>
+          <Match when={view() === "schema" && props.step.schema}>{(d) => <Schema d={d()} link={link} saveKey={props.saveKey} />}</Match>
         </Switch>
       </div>
     </section>
@@ -1320,12 +1320,65 @@ const CHANGE_TAG: Record<string, { label: string; cls: string } | undefined> = {
 /**
  * The tables a step creates or changes, as cards: each column with its key, type and whether it
  * can be empty, what the PR did to it marked, and the indexes and triggers below. Foreign keys are
- * drawn as lines from the column to the one it points at, measured off the laid-out cards.
+ * drawn as lines from the column to the one it points at, measured off the laid-out cards. The reader
+ * can drag a card anywhere; how far they moved it is kept per diagram, and the lines follow.
  */
-function Schema(props: { d: SchemaDiagram; link: Link }) {
+function Schema(props: { d: SchemaDiagram; link: Link; saveKey: string }) {
   let fig!: HTMLDivElement;
   const [lines, setLines] = createSignal<{ i: number; d: string; ex: number; ey: number }[]>([]);
   const [size, setSize] = createSignal({ w: 0, h: 0 });
+  /** How far each card was dragged from where the page put it, by table name. */
+  const [moved, setMoved] = createSignal<Record<string, [number, number]>>({});
+  const [dragging, setDragging] = createSignal<string | null>(null);
+  // One diagram component serves every step, so load the offsets again when the step changes.
+  createEffect(on(() => props.saveKey, (k) => setMoved(loadJson(k, {}))));
+  const offset = (name: string) => moved()[sqlName(name)] ?? [0, 0];
+  const reset = () => {
+    setMoved({});
+    saveJson(props.saveKey, {});
+  };
+  /** A press that moves more than a few pixels drags the card; one that doesn't is still a click on what's under it. */
+  const startDrag = (name: string, ev: PointerEvent) => {
+    if (ev.button !== 0) return;
+    const el = ev.currentTarget as HTMLElement;
+    const key = sqlName(name);
+    const [x0, y0] = offset(name);
+    const cx = ev.clientX;
+    const cy = ev.clientY;
+    // Where the card would sit unmoved, so it can't be dragged past the diagram's top or left edge.
+    const box = fig.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const minX = box.left - (r.left - x0);
+    const minY = box.top - (r.top - y0);
+    let live = false;
+    const move = (e: PointerEvent) => {
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      if (!live) {
+        if (e.pointerId !== ev.pointerId || Math.hypot(dx, dy) < 5) return;
+        live = true;
+        el.setPointerCapture(e.pointerId);
+        setDragging(key);
+      }
+      setMoved((m) => ({ ...m, [key]: [Math.round(Math.max(minX, x0 + dx)), Math.round(Math.max(minY, y0 + dy))] }));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!live) return;
+      setDragging(null);
+      saveJson(props.saveKey, moved());
+      // The release ends a drag, not a click on the row under it.
+      const eat = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
+    };
+    // On the window: until the card captures the pointer, a quick first move may already be off it.
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
   const target = (ref: string) => {
     const key = colKey(ref);
     return fig.querySelector<HTMLElement>(`[data-col="${CSS.escape(key)}"]`) ?? fig.querySelector<HTMLElement>(`[data-table="${CSS.escape(key.split(".")[0]!)}"] > :first-child`);
@@ -1333,7 +1386,12 @@ function Schema(props: { d: SchemaDiagram; link: Link }) {
   const measure = () => {
     if (!fig) return;
     const box = fig.getBoundingClientRect();
-    setSize({ w: fig.scrollWidth, h: fig.scrollHeight });
+    // Big enough for every card where it is now, moved ones included.
+    const cards = [...fig.querySelectorAll<HTMLElement>("[data-table]")].map((c) => c.getBoundingClientRect());
+    setSize({
+      w: Math.max(fig.clientWidth, ...cards.map((c) => c.right - box.left + 48)),
+      h: Math.max(0, ...cards.map((c) => c.bottom - box.top + 8)),
+    });
     const out: { i: number; d: string; ex: number; ey: number }[] = [];
     props.d.relations.forEach((r, i) => {
       const a = target(r.from);
@@ -1367,12 +1425,19 @@ function Schema(props: { d: SchemaDiagram; link: Link }) {
     onCleanup(() => ro.disconnect());
   });
   createEffect(on(() => props.d, () => requestAnimationFrame(measure)));
+  createEffect(on(moved, () => measure(), { defer: true }));
   /** Whether a relation's column is a real foreign key, rather than an id kept without one. */
   const isFk = (ref: string) => props.d.tables.some((t) => t.columns.some((c) => c.key === "fk" && `${sqlName(t.name)}.${sqlName(c.name)}` === colKey(ref)));
   const fkTo = (table: string, col: string) => props.d.relations.find((r) => colKey(r.from) === `${sqlName(table)}.${sqlName(col)}`);
   return (
-    <figure class="m-0">
-      <div ref={fig} class="relative flex flex-wrap items-start gap-x-20 gap-y-8 pr-10 pb-2">
+    <figure class="relative m-0">
+      <Show when={Object.keys(moved()).length}>
+        <button class="absolute -top-2 right-0 z-10 inline-flex items-center gap-1 rounded-full bg-hov px-2.5 py-1 text-[11.5px] font-semibold text-mu hover:text-tx" title="Put the tables back where they started" onClick={reset}>
+          <Icon name="restart_alt" class="text-[14px]" />
+          Reset layout
+        </button>
+      </Show>
+      <div ref={fig} class="relative flex flex-wrap items-start gap-x-20 gap-y-8 pr-10 pb-2" classList={{ "cursor-grabbing": !!dragging() }} style={{ "min-height": `${size().h}px` }}>
         <svg class="walk-diag pointer-events-none absolute top-0 left-0" width={size().w} height={size().h} aria-hidden="true">
           <defs>
             <marker id="sc-a" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
@@ -1396,11 +1461,13 @@ function Schema(props: { d: SchemaDiagram; link: Link }) {
           {(t, ti) => (
             <div
               data-table={sqlName(t.name)}
-              class="relative w-[300px] max-w-full overflow-hidden rounded-xl bg-code text-[13px] shadow-[inset_0_0_0_1px_var(--color-ln)]"
-              classList={{ "opacity-60": t.change === "removed" }}
+              class="relative w-[300px] max-w-full cursor-grab overflow-hidden rounded-xl bg-code text-[13px] shadow-[inset_0_0_0_1px_var(--color-ln)] select-none"
+              classList={{ "opacity-60": t.change === "removed", "z-10 shadow-[inset_0_0_0_1px_var(--color-ln),0_6px_18px_rgb(0_0_0/.3)]": dragging() === sqlName(t.name) }}
+              style={{ transform: `translate(${offset(t.name)[0]}px, ${offset(t.name)[1]}px)` }}
+              onPointerDown={(ev) => startDrag(t.name, ev)}
             >
               <div
-                class="flex items-center gap-2 border-b border-ln bg-(--side-solid) px-3 py-2"
+                class="flex touch-none items-center gap-2 border-b border-ln bg-(--side-solid) px-3 py-2"
                 classList={{ "cursor-pointer hover:bg-pkbg data-[on]:bg-pkbg": t.refs.length > 0 }}
                 tabIndex={t.refs.length ? 0 : undefined}
                 {...(t.refs.length ? props.link(`tb${ti()}`, t.refs) : {})}
