@@ -537,7 +537,8 @@ function archRows(o: Overview): string[][] {
   // An entry point stays on the top row even when something calls it.
   const rank = archRanks(
     code,
-    o.connections.filter((e) => kind.get(e.to) !== "entry"),
+    // An implementation hangs below its interface, though its line points up at it.
+    o.connections.map((e) => (isImpl(e) ? { from: e.to, to: e.from } : e)).filter((e) => kind.get(e.to) !== "entry"),
     (n) => (hasEntry && kind.get(n) !== "entry" ? 1 : 0),
   );
   const stores = o.components.filter((c) => c.kind === "database").map((c) => c.name);
@@ -568,6 +569,9 @@ function archRows(o: Overview): string[][] {
   }
   return nonEmpty;
 }
+
+/** A line from an implementation up to the interface it implements: dashed, and unlabelled. */
+const isImpl = (e: { label: string }) => /^implements\b/i.test(e.label.trim());
 
 /** The connections the diagram draws: not keys between two tables, which the schema diagram shows. */
 const archLinks = (o: Overview) => {
@@ -605,6 +609,8 @@ function archView(o: Overview): Overview {
   return { ...o, components: o.components.filter((c) => c.kind !== "database" || linked.has(c.name)) };
 }
 
+const archMixed = (o: Overview) => o.components.some((c) => c.change === "unchanged") && o.components.some((c) => c.change !== "unchanged");
+
 const monoW = (t: string, size: number) => t.length * size * 0.6;
 
 /**
@@ -623,21 +629,32 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
   const GX = 40;
   const GY = 88;
   const MAXW = 240;
-  /** Each box's size and text: a table is just its name; anything else its name over its tagline. */
-  const boxes = createMemo(
-    () =>
-      new Map(
-        o().components.map((c) => {
-          if (c.kind === "database") return [c.name, { w: Math.max(124, monoW(c.name, 12.5) + 34), h: 36, tag: [] as string[] }];
-          const tag = c.tagline ? wrap(c.tagline, MAXW - 28, 11.5, 2) : [];
-          const w = Math.min(MAXW, Math.max(c.kind === "entry" ? 150 : 170, textW(c.name, 13.5) + 44, ...tag.map((l) => textW(l, 11.5) + 32)));
-          return [c.name, { w, h: 30 + tag.length * 15 + (c.kind === "screen" ? 8 : 0), tag }];
-        }),
-      ),
-  );
+  const rows = createMemo(() => archRows(o()));
+  /**
+   * Each box's size and text: a table is just its name; anything else its name over its tagline. Every
+   * box in a row gets the row's widest width and tallest height, so the rows line up like a sketch.
+   */
+  const boxes = createMemo(() => {
+    const raw = new Map(
+      o().components.map((c) => {
+        if (c.kind === "database") return [c.name, { w: Math.max(150, monoW(c.name, 12.5) + 34), h: 36, tag: [] as string[], note: c.note }];
+        const tag = c.tagline ? wrap(c.tagline, MAXW - 28, 11.5, 2) : [];
+        const w = Math.min(MAXW, Math.max(c.kind === "entry" ? 180 : 190, textW(c.name, 13.5) + 44, ...tag.map((l) => textW(l, 11.5) + 32)));
+        return [c.name, { w, h: 30 + tag.length * 15 + (c.kind === "screen" ? 8 : 0), tag, note: c.note }];
+      }),
+    );
+    const out = new Map<string, { w: number; h: number; tag: string[]; note: string; pad: number }>();
+    for (const row of rows()) {
+      const w = Math.max(...row.map((n) => raw.get(n)!.w));
+      const h = Math.max(...row.map((n) => raw.get(n)!.h));
+      for (const n of row) out.set(n, { ...raw.get(n)!, w, h, pad: (h - raw.get(n)!.h) / 2 });
+    }
+    return out;
+  });
   const piece = createMemo(() => new Map(o().components.map((c) => [c.name, c])));
+  /** Some pieces are new or changed and some aren't: then the new and changed ones are outlined in blue. */
+  const mixed = createMemo(() => archMixed(o()));
   const base = createMemo(() => {
-    const rows = archRows(o());
     const B = boxes();
     const x = new Map<string, number>();
     const nbrs = (n: string) => archLinks(o()).flatMap((e) => (e.from === n ? [e.to] : e.to === n ? [e.from] : [])).filter((m) => m !== n && x.has(m));
@@ -650,7 +667,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       row.forEach((n, i) => x.set(n, xs[i]! + drift));
     };
     // Start every row centred on one axis, then let each piece drift under its neighbours.
-    for (const row of rows) {
+    for (const row of rows()) {
       const width = row.reduce((a, n) => a + B.get(n)!.w, 0) + GX * (row.length - 1);
       let left = -width / 2;
       for (const n of row) {
@@ -659,7 +676,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       }
     }
     for (let pass = 0; pass < 6; pass++) {
-      const order = pass % 2 ? [...rows].reverse() : rows;
+      const order = pass % 2 ? [...rows()].reverse() : rows();
       for (const row of order)
         place(row, (n) => {
           const ns = nbrs(n);
@@ -669,10 +686,11 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
     const minX = Math.min(...[...x].map(([n, v]) => v - B.get(n)!.w / 2));
     const pos = new Map<string, [number, number]>();
     let top = PAD;
-    for (const row of rows) {
+    for (const row of rows()) {
       const rh = Math.max(...row.map((n) => B.get(n)!.h));
       for (const n of row) pos.set(n, [Math.round(x.get(n)! - minX + PAD), Math.round(top + rh / 2)]);
-      top += rh + GY;
+      // A note under a box takes room from the gap below it.
+      top += rh + GY + (row.some((n) => B.get(n)!.note) ? 14 : 0);
     }
     return { pos };
   });
@@ -730,14 +748,17 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       const [s0, s1] = sides[j]!;
       return [...portAt(e.from, s0, offset.get(`${j}|0`)!), ...portAt(e.to, s1, offset.get(`${j}|1`)!)] as [number, number, number, number];
     });
-    const rects = [...P].map(([n, [x, y]]) => ({ x: x - B.get(n)!.w / 2, y: y - B.get(n)!.h / 2, w: B.get(n)!.w, h: B.get(n)!.h }));
+    const rects = [...P].map(([n, [x, y]]) => {
+      const b = B.get(n)!;
+      return { x: x - b.w / 2, y: y - b.h / 2, w: b.w, h: b.h + (b.note ? 24 : 0) };
+    });
     const edges = live.map((e, j) => {
       const [s0] = sides[j]!;
       const [sx, sy, ex, ey] = ends[j]!;
       const dx = ex - sx;
       const dy = ey - sy;
-      const label = wrap(e.label, 150, 11, 2);
-      const lw = Math.max(...label.map((l) => monoW(l, 11)));
+      const label = isImpl(e) ? [] : wrap(e.label, 150, 11, 2);
+      const lw = Math.max(0, ...label.map((l) => monoW(l, 11)));
       const lh = label.length * 13;
       let lx: number;
       let ly: number;
@@ -774,7 +795,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
         from: e.from,
         to: e.to,
         critical: e.critical,
-        planned: c.get(e.from)?.built === false || c.get(e.to)?.built === false,
+        planned: isImpl(e) || c.get(e.from)?.built === false || c.get(e.to)?.built === false,
         p: `M${sx} ${sy} L ${ex} ${ey}`,
         label,
         anchor,
@@ -804,7 +825,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       if (!any) break;
     }
     const W = Math.max(...[...P].map(([n, [x]]) => x + B.get(n)!.w / 2), ...edges.map((e) => e.box.x + e.box.w)) + PAD;
-    const H = Math.max(...[...P].map(([n, [, y]]) => y + B.get(n)!.h / 2), ...edges.map((e) => e.box.y + e.box.h)) + PAD;
+    const H = Math.max(...[...P].map(([n, [, y]]) => y + B.get(n)!.h / 2 + (B.get(n)!.note ? 22 : 0)), ...edges.map((e) => e.box.y + e.box.h)) + PAD;
     return { W, H, edges };
   });
   const on = (n: string) => props.hot === n;
@@ -873,11 +894,11 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
           {(c) => {
             const xy = () => pos().get(c.name) ?? [0, 0];
             const box = () => boxes().get(c.name)!;
-            const top = () => xy()[1] - box().h / 2 + (c.kind === "screen" ? 8 : 0);
+            const top = () => xy()[1] - box().h / 2 + box().pad + (c.kind === "screen" ? 8 : 0);
             return (
               <g
                 class={`arch-node k-${c.kind}`}
-                classList={{ lit: on(c.name), grabbed: dragging() === c.name, focus: c.focus, planned: c.built === false }}
+                classList={{ lit: on(c.name), grabbed: dragging() === c.name, focus: c.focus, planned: c.built === false, changed: mixed() && c.change !== "unchanged" }}
                 onMouseEnter={() => props.setHot(c.name)}
                 onMouseLeave={() => dragging() !== c.name && props.setHot(null)}
                 onPointerDown={(ev) => startDrag(c.name, ev)}
@@ -903,6 +924,12 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
                     )}
                   </For>
                 </Show>
+                <Show when={c.note}>
+                  {/* "+ something" is an addition, in code type; anything else an aside. */}
+                  <text class="note" classList={{ add: c.note.trim().startsWith("+") }} text-anchor="middle" x={xy()[0]} y={xy()[1] + box().h / 2 + 17}>
+                    {c.note}
+                  </text>
+                </Show>
               </g>
             );
           }}
@@ -924,7 +951,7 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
           }}
         </For>
       </svg>
-      <Legend o={o()} />
+      <Legend o={o()} mixed={mixed()} />
     </div>
   );
 }
@@ -949,18 +976,15 @@ function NodeShape(props: { kind: Piece["kind"]; x: number; y: number; w: number
   );
 }
 
-/** What the colours, outlines and lines mean, for only what this diagram uses. */
-function Legend(props: { o: Overview }) {
-  const kinds = () => [...new Set(props.o.components.map((c) => c.kind))];
+/** What the colours, outlines and lines mean, for only what this diagram uses. The shapes say what a piece is. */
+function Legend(props: { o: Overview; mixed: boolean }) {
   return (
     <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-ln pt-3 text-[12px] text-mu">
-      <For each={kinds()}>
-        {(k) => (
-          <span class={`arch-key k-${k} inline-flex items-center gap-1.5`}>
-            <Icon name={PIECE[k].icon} class="text-[14px]" /> {PIECE[k].label}
-          </span>
-        )}
-      </For>
+      <Show when={props.mixed}>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="arch-swatch changed" /> New or changed in this PR
+        </span>
+      </Show>
       <Show when={props.o.components.some((c) => c.focus)}>
         <span class="inline-flex items-center gap-1.5">
           <span class="arch-swatch focus" /> What this PR is about
@@ -1464,15 +1488,6 @@ const colKey = (ref: string) => {
   return i < 0 ? sqlName(ref) : `${sqlName(ref.slice(0, i))}.${sqlName(ref.slice(i + 1))}`;
 };
 
-/** What each sort of piece is called, and the icon drawn in its box. */
-const PIECE: Record<Overview["components"][number]["kind"], { label: string; icon: IconName }> = {
-  entry: { label: "Where it starts", icon: "bolt" },
-  code: { label: "Code in this repo", icon: "deployed_code" },
-  screen: { label: "Screen", icon: "web" },
-  job: { label: "Background job", icon: "schedule" },
-  database: { label: "Data store", icon: "database" },
-  external: { label: "Outside service", icon: "public" },
-};
 const CHANGE_TAG: Record<string, { label: string; cls: string } | undefined> = {
   added: { label: "new", cls: "bg-add text-addt" },
   changed: { label: "changed", cls: "bg-pkbg text-pkink" },

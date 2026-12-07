@@ -634,43 +634,44 @@ details.fold:not([open])::details-content {
 .walk-diag.arch .arch-node.grabbed .shape {
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35));
 }
-/* One hue per kind of piece; the box is a tint of it, the outline and icon the hue itself. */
-.k-entry {
-  --k: light-dark(#0e7490, #22d3ee);
-}
-.k-code {
-  --k: light-dark(#2f6fd6, #6ea8fe);
-}
-.k-screen {
-  --k: light-dark(#8a3fd1, #c084fc);
-}
-.k-job {
-  --k: light-dark(#b26b00, #f5a524);
-}
-.k-database {
-  --k: light-dark(#13804f, #34d399);
-}
-.k-external {
-  --k: light-dark(#5b6472, #a3acba);
-}
-.arch-key .icon {
-  color: var(--k);
-}
+/* Boxes are plain, as on a whiteboard: the shape says what a piece is, colour only what it means. */
 .walk-diag.arch .arch-node :is(.shape, .deco) {
-  fill: color-mix(in oklab, var(--k) 10%, var(--color-sf));
-  stroke: color-mix(in oklab, var(--k) 55%, transparent);
-  stroke-width: 1.5;
+  fill: color-mix(in oklab, var(--color-tx) 4%, var(--color-code));
+  stroke: color-mix(in oklab, var(--color-mu) 70%, transparent);
+  stroke-width: 1.3;
 }
-.walk-diag.arch .arch-node.lit :is(.shape, .deco) {
-  stroke: var(--k);
-  stroke-width: 2.5;
+.walk-diag.arch .arch-node.k-entry .shape {
+  fill: color-mix(in oklab, var(--color-tx) 7%, var(--color-code));
+  stroke: color-mix(in oklab, var(--color-mu) 35%, transparent);
 }
 .walk-diag.arch .arch-node .deco {
   fill: none;
 }
-.walk-diag.arch .arch-node .dot,
-.walk-diag.arch .arch-node .ico {
-  fill: var(--k);
+.walk-diag.arch .arch-node .dot {
+  fill: var(--color-mu);
+}
+.walk-diag.arch .arch-node.changed :is(.shape, .deco) {
+  stroke: var(--color-docs);
+  stroke-width: 1.8;
+}
+.walk-diag.arch .arch-node.lit :is(.shape, .deco) {
+  stroke: var(--color-pk);
+  stroke-width: 2.2;
+}
+.walk-diag.arch .arch-node .note {
+  fill: var(--color-mu);
+  paint-order: stroke;
+  stroke: var(--color-code);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  font-size: 11.5px;
+  font-style: italic;
+}
+.walk-diag.arch .arch-node .note.add {
+  fill: var(--color-docs);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-style: normal;
 }
 .walk-diag.arch .arch-node .name {
   font-size: 13.5px;
@@ -690,6 +691,9 @@ details.fold:not([open])::details-content {
   fill: color-mix(in oklab, var(--color-glue) 16%, var(--color-sf));
   stroke: var(--color-glue);
   stroke-width: 1.8;
+}
+.walk-diag.arch .arch-node.focus.lit :is(.shape, .deco) {
+  stroke: var(--color-pk);
 }
 .walk-diag.arch .arch-node.planned :is(.shape, .deco) {
   fill: none;
@@ -740,6 +744,9 @@ details.fold:not([open])::details-content {
 .arch-swatch.crit {
   height: 2px;
   background: var(--color-glue);
+}
+.arch-swatch.changed {
+  box-shadow: inset 0 0 0 1.5px var(--color-docs);
 }
 .arch-swatch.planned {
   box-shadow: none;

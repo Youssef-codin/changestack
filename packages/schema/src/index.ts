@@ -473,7 +473,8 @@ export const Overview = z.object({
       z.object({
         name: z.string().describe("A short name for a piece of the system, 1 to 3 words, e.g. \"Top-up API\", \"Ledger\", \"Stripe\""),
         role: z.string().describe("What it does in this change, one sentence, at most ~20 words"),
-        tagline: z.string().describe("Drawn under the name in its box: 2 to 4 things it does, a word or two each, joined by \" · \", e.g. \"open · search · balance\". At most ~30 characters. Empty for a table"),
+        tagline: z.string().describe("Drawn under the name in its box: 2 to 4 things it does, joined by \" · \", in the code's own words where they're short, e.g. \"Move(from, to, amt) · Σ = 0\", \"open · search · balance\". At most ~32 characters. Empty for a table or an entry point"),
+        note: z.string().describe("Drawn small under the box: the one thing a reviewer should notice about it, at most ~24 characters, e.g. \"+ stripe_clearing row\", \"+ processed_events\", \"Paymob later\". Empty for most pieces"),
         kind: ComponentKind,
         focus: z.boolean().describe("True for the one piece this PR is really about, the core the rest leans on. At most one"),
         built: z.boolean().describe("False for a piece the PR or session plans but doesn't build yet (drawn dashed); true otherwise"),

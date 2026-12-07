@@ -15,7 +15,7 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "9";
+const PROMPT_VERSION = "10";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -31,16 +31,25 @@ const SYSTEM = `You help a human review a pull request written by an AI coding a
 Start with the overview, the page the reviewer reads before any step. The steps go deep; the overview is what lets someone who has never seen this codebase follow them:
 - summary: what the PR does and why, in plain words. before and after: what a user or caller sees change.
 - title and takeaway: the architecture diagram's headline and caption. The title names the shape as a claim ("Ledger core with feature services on top"); the takeaway says what that shape guarantees or how it splits the work ("Only the ledger changes balances. Stripe, and Paymob later, plug in behind one interface.").
-- components and connections: the architecture diagram, drawn the way a senior engineer would sketch it on a whiteboard. It is drawn in rows: entry points on top, the code they call below them, tables and other stores on the bottom row. So:
-  - Start with what triggers the work (kind entry): the API routes or handlers, an incoming webhook, a scheduler tick, a CLI command, a user action. Group routes by what they serve; one "API" box is fine.
-  - Then the services and modules, named the way a teammate would ("Transfer service", "Ledger"), grouped by feature or responsibility rather than one per file.
+- components and connections: the architecture diagram, drawn the way a senior engineer sketches a system on a whiteboard. It is drawn in rows: entry points on top, the services they call below them, the core those services lean on below that, tables on the bottom row. Boxes are plain; only meaning is coloured: the focus piece and critical lines in orange, pieces the PR adds or changes in blue when some pieces are unchanged. So:
+  - Start with what triggers the work (kind entry), named with how it's reached: "API · via Hono (private)", "Stripe webhook (public)", "EventBridge tick", "CLI: topr migrate". Group routes by what they serve; one API box is fine. If the PR adds no entry point, use the one that will call it ("Callers", "Tests") only when nothing else starts the work.
+  - Then the services and modules, one per feature or responsibility ("Transfers", "Top-ups", "Accounts"), not one per file.
+  - Then the core they lean on, when there is one: the piece that owns the invariant (the ledger that alone changes balances, the auth check every route passes). Mark it focus.
   - Give each table that a piece in the diagram reads or writes its own piece (kind database), named exactly as the table (e.g. "ledger_entries"). Leave out a table the PR creates but nothing in it uses yet: the schema diagram shows it. With more than 5 tables, group the minor ones.
   - Leave out plumbing: transaction helpers, pagination, config, logging, error types, DTOs, wiring. They are not pieces; mention them in a tagline or a label if they matter ("in one tx").
-  - Include an unchanged piece only when a changed one talks to it. An interface with implementations is one piece for the interface plus one per implementation, each connected to it with the label "implements".
-  - Mark the one piece the PR is really about with focus (the core the others lean on), and the connections on the path that matters most as critical (money moving, balances changing, access being checked). Usually 1 to 3 critical connections.
-  - A piece the session or docs plan but the PR doesn't build yet: include it with built=false.
-  - tagline: 2 to 4 short things it does, joined by " · " ("open · search · balance", "now or scheduled · state"). role: one sentence for the list under the diagram.
-  - Connections go in the direction of the call or the data, each labelled with what passes, 1 to 3 words ("debit + credit", "status", "insert", "pay / verify"). Every piece in at least one. A connection is a call or data moving at run time, never a foreign key between two tables: the schema diagram shows those. Keep it readable: at most 12 pieces and about 16 connections.
+  - Include an unchanged piece only when a changed one talks to it.
+  - An interface with implementations: one piece for the interface and one per implementation, each implementation connected to its interface with the label "implements". A planned implementation has built=false; give it the note "later" or what it waits for.
+  - tagline: what the piece offers, in the code's own words where they're short: "Move(from, to, amt) · Σ = 0", "Execute(id) · guarded status", "Create · ParseEvent", "open · search · balance". Empty for an entry point or a table.
+  - note: the one thing a reviewer should notice that the box doesn't say, at most ~24 characters: "+ stripe_clearing row" under accounts when the PR seeds a row there, "+ processed_events" for a table added next to it, "Paymob later". Empty for most pieces.
+  - Connections go in the direction of the call or the data, labelled with what passes in 1 to 3 words or the call itself: "Move(sender → recipient)", "pay / verify", "status", "insert", "open · read". A connection is a call or data moving at run time, never a foreign key between two tables: the schema diagram shows those. Mark critical the 1 to 3 on the path that matters most (money moving, balances changing, access being checked). Every piece in at least one.
+  - Keep it readable: at most 12 pieces and about 16 connections.
+  - For example, a wallet where transfers and top-ups both move money through one ledger, and top-ups take payment from Stripe behind an interface:
+    entries: "API · via Hono (private)", "EventBridge tick", "Stripe webhook (public)".
+    services: "Accounts" (open · search · balance), "Transfers" (Execute(id) · guarded status), "Top-ups" (dedup event · guarded status).
+    core: "Ledger" (Move(from, to, amt) · Σ = 0), focus. "PaymentProvider" (Create · ParseEvent), with "Stripe" and "Paymob" (built=false, note "Paymob later") each "implements" it.
+    tables: accounts (note "+ stripe_clearing row"), ledger_entries, transfers, topups (note "+ processed_events").
+    connections: the API to Accounts, Transfers and Top-ups; the tick to Transfers; the webhook to Top-ups; Accounts → accounts "open · read"; Transfers → Ledger "Move(sender → recipient)" critical; Top-ups → Ledger "Move(clearing → user)" critical; Top-ups → PaymentProvider "pay / verify"; Ledger → accounts "balance" critical; Ledger → ledger_entries "insert"; Transfers → transfers "status"; Top-ups → topups "status".
+    title: "Ledger core with feature services on top". takeaway: "Split by feature. Transfers and top-ups own their records and statuses, and only the ledger changes balances. Stripe, and Paymob later, plug in behind one interface."
 - schema: when the PR creates or changes tables (migrations, schema SQL, ORM models), every table it creates or changes, in one diagram, filled in the same way as a step's schema view below. It's the data model at a glance, so include it even when a single step already shows the same tables. Null when no table changes.
 - concepts: terms from the domain or the codebase that the steps use and a newcomer wouldn't know. Leave it empty rather than define the obvious.
 - Describe only what the diff and session show. Don't guess at parts of the system you can't see.
