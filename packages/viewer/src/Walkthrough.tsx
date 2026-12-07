@@ -399,7 +399,7 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
                 <h3 class="m-0 mt-1.5 text-[19px] font-semibold tracking-[-.01em]">{o().title}</h3>
               </Show>
               <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
-                <ArchDiagram o={o()} hot={hot()} setHot={setHot} saveKey={`changestack:arch:${props.w.pr}:${props.w.diffHash.slice(0, 16)}`} />
+                <ArchDiagram o={o()} hot={hot()} setHot={setHot} saveKey={`changestack:arch2:${props.w.pr}:${props.w.diffHash.slice(0, 16)}`} />
                 <Show when={o().takeaway}>
                   <p class="m-0 mt-3 max-w-[78ch] text-[13.5px] leading-relaxed text-mu">{rich(o().takeaway)}</p>
                 </Show>
@@ -575,6 +575,30 @@ const archLinks = (o: Overview) => {
   return o.connections.filter((e) => !(kind.get(e.from) === "database" && kind.get(e.to) === "database"));
 };
 
+/** Whether the segment from (x1, y1) to (x2, y2) passes through the rectangle (Liang–Barsky clipping). */
+function segHitsRect([x1, y1, x2, y2]: [number, number, number, number], r: { x: number; y: number; w: number; h: number }): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let lo = 0;
+  let hi = 1;
+  for (const [p, q] of [
+    [-dx, x1 - r.x],
+    [dx, r.x + r.w - x1],
+    [-dy, y1 - r.y],
+    [dy, r.y + r.h - y1],
+  ] as const) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) lo = Math.max(lo, t);
+      else hi = Math.min(hi, t);
+      if (lo > hi) return false;
+    }
+  }
+  return true;
+}
+
 const monoW = (t: string, size: number) => t.length * size * 0.6;
 
 /**
@@ -695,10 +719,14 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       if (side === "b") return [x + off, y + h / 2];
       return [x + off, y - h / 2];
     };
-    const edges = live.map((e, j) => {
+    const ends = live.map((e, j) => {
       const [s0, s1] = sides[j]!;
-      const [sx, sy] = portAt(e.from, s0, offset.get(`${j}|0`)!);
-      const [ex, ey] = portAt(e.to, s1, offset.get(`${j}|1`)!);
+      return [...portAt(e.from, s0, offset.get(`${j}|0`)!), ...portAt(e.to, s1, offset.get(`${j}|1`)!)] as [number, number, number, number];
+    });
+    const rects = [...P].map(([n, [x, y]]) => ({ x: x - B.get(n)!.w / 2, y: y - B.get(n)!.h / 2, w: B.get(n)!.w, h: B.get(n)!.h }));
+    const edges = live.map((e, j) => {
+      const [s0] = sides[j]!;
+      const [sx, sy, ex, ey] = ends[j]!;
       const dx = ex - sx;
       const dy = ey - sy;
       const label = wrap(e.label, 150, 11, 2);
@@ -708,14 +736,25 @@ function ArchDiagram(props: { o: Overview; hot: string | null; setHot: (n: strin
       let ly: number;
       let anchor: "start" | "middle" | "end";
       if (s0 === "t" || s0 === "b") {
-        // Beside the line, in the gap just before the box it points at.
-        const t = Math.max(0.5, 1 - Math.min(GY / 2, Math.abs(dy) / 2) / Math.max(1, Math.abs(dy)));
-        const px = sx + dx * t;
-        ly = sy + dy * t;
-        // On the outside: where lines meet at one box, the side this line comes in on; where they fan out, the way it leans.
+        // Beside the line, by default in the gap just before the box it points at, on the outside: where lines
+        // meet at one box, the side this line comes in on; where they fan out, the way it leans.
         const into = offset.get(`${j}|1`)!;
-        anchor = Math.abs(into) > 1 ? (into < 0 ? "end" : "start") : Math.abs(dx) < 8 || dx > 0 ? "start" : "end";
-        lx = anchor === "start" ? px + 8 : px - 8;
+        const side: "start" | "end" = Math.abs(into) > 1 ? (into < 0 ? "end" : "start") : Math.abs(dx) < 8 || dx > 0 ? "start" : "end";
+        const t0 = Math.max(0.5, 1 - Math.min(GY / 2, Math.abs(dy) / 2) / Math.max(1, Math.abs(dy)));
+        // Try both sides and a few heights; keep the spot that crosses the fewest other lines and boxes.
+        let best = { score: Infinity, lx: 0, ly: 0, anchor: side as "start" | "end" };
+        for (const t of [t0, 0.5, t0 - 0.15, 0.35])
+          for (const a of [side, side === "start" ? "end" : "start"] as const) {
+            const px = sx + dx * t;
+            const y = sy + dy * t;
+            const x = a === "start" ? px + 8 : px - 8;
+            const r = { x: a === "start" ? x : x - lw, y: y - lh / 2, w: lw, h: lh };
+            const hits =
+              ends.filter((s, k) => k !== j && segHitsRect(s, r)).length + rects.filter((b) => r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y).length;
+            const score = hits * 10 + (a === side ? 0 : 1) + (t === t0 ? 0 : 0.5);
+            if (score < best.score) best = { score, lx: x, ly: y, anchor: a };
+          }
+        ({ lx, ly, anchor } = best);
       } else {
         lx = (sx + ex) / 2;
         ly = (sy + ey) / 2 - 10;
