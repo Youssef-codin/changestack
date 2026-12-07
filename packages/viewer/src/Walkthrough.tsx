@@ -349,7 +349,11 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
   /** The piece hovered in the diagram or the list; lights it in both. */
   const [hot, setHot] = createSignal<string | null>(null);
   const first = () => props.w.steps[0];
-  const label = "text-[11px] font-semibold tracking-[.05em] text-mu uppercase";
+  /** No code pane here: a click opens the element's first line in the diff. */
+  const openRef: Link = (_id, refs) => ({
+    onClick: () => refs[0] && s.go("review", { file: refs[0].file, side: "new", line: refs[0].start }),
+  });
+  const label ="text-[11px] font-semibold tracking-[.05em] text-mu uppercase";
   return (
     <>
       <div class="flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-ln px-4 py-2 sm:px-5">
@@ -432,6 +436,21 @@ function OverviewPage(props: { w: WalkthroughData; onGo: (i: number) => void }) 
                 </For>
               </div>
             </section>
+          </Show>
+
+          <Show when={o().schema}>
+            {(d) => (
+              <section>
+                <div class={label}>The tables it changes</div>
+                <p class="m-0 mt-1 max-w-[78ch] text-[13px] text-mu">
+                  Every table this PR creates or changes, with the columns it touches. Lines join a column to the one it points at. Click a table, column or rule to open its
+                  code.
+                </p>
+                <div class="mt-3 overflow-x-auto rounded-2xl bg-code p-4 shadow-[inset_0_0_0_1px_var(--color-ln)]">
+                  <Schema d={d()} link={openRef} />
+                </div>
+              </section>
+            )}
           </Show>
 
           <Show when={o().concepts.length}>

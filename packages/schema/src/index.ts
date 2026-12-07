@@ -489,6 +489,9 @@ export const Overview = z.object({
   concepts: z
     .array(z.object({ term: z.string(), meaning: z.string().describe("One sentence, plain words") }))
     .describe("0 to 6 domain or codebase terms the steps rely on that a newcomer wouldn't know"),
+  schema: SchemaDiagram.nullable().describe(
+    "When the PR creates or changes tables: all of them in one diagram, across every step, with their relations. Null when no table changes",
+  ),
 });
 export type Overview = z.infer<typeof Overview>;
 

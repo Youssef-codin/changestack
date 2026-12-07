@@ -89,6 +89,15 @@ describe("checkRefs", () => {
     expect(report.stepsDropped).toBe(1);
   });
 
+  test("checks the overview's schema refs too, and drops a schema with no tables", () => {
+    const table = (refs: StepDraft["refs"]) => ({ name: "topups", change: "added" as const, columns: [], rules: [], refs });
+    const { overviewSchema, report } = checkRefs([], [file], { tables: [table([{ file: "service.go", start: 11, end: 11 }]), table([])], relations: [] });
+    expect(overviewSchema!.tables.map((t) => t.refs)).toEqual([[{ file: "internal/topups/service.go", start: 11, end: 11 }], []]);
+    expect(report).toMatchObject({ total: 1, exact: 1 });
+    expect(checkRefs([], [file], { tables: [], relations: [] }).overviewSchema).toBeNull();
+    expect(checkRefs([], [file]).overviewSchema).toBeNull();
+  });
+
   test("drops refs to docs, which the model reads but can't cite", () => {
     const readme: FileDiff = { ...file, file: "README.md", text: "@@ -1,0 +1,2 @@\n+# Nexus\n+Who may call the API\n" };
     const { steps, report } = checkRefs([step([{ file: "README.md", start: 1, end: 2 }])], [file, readme]);
@@ -113,6 +122,7 @@ describe("checkOverview", () => {
           { from: "Top-ups", to: "Ledger", label: "writes" },
         ],
         concepts: [],
+        schema: null,
       },
       [file],
     );

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { guessKind, type LineRef, type Overview, type RefReport, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
+import { guessKind, type LineRef, type Overview, type RefReport, type SchemaDiagram, type StepDraft, Walkthrough, WalkthroughDraft } from "@changestack/schema";
 import { GENERATED } from "./condense";
 import type { PullRequest } from "./gh";
 import type { FileDiff } from "./git";
@@ -15,7 +15,7 @@ import { walkthroughCachePath } from "./paths";
  */
 
 /** Bump when the prompt changes, so walkthroughs from the old prompt are not reused. */
-const PROMPT_VERSION = "6";
+const PROMPT_VERSION = "7";
 /** Most characters of numbered diff in the prompt. Tests go last, so they are the first cut. */
 const DIFF_CHARS = 160_000;
 const DEFAULT_TRANSCRIPT_CHARS = 24_000;
@@ -32,6 +32,7 @@ Start with the overview, the page the reviewer reads before any step. The steps 
 - summary: what the PR does and why, in plain words. before and after: what a user or caller sees change.
 - components: the pieces of the system this PR builds or touches, named the way a teammate would at a whiteboard (a service, a module, a table, a screen, an external API), grouped by what they do rather than one per file. Give each its kind (code, screen, job, database, external) so the diagram can draw it as what it is. Include an unchanged piece only when a changed one talks to it. List each piece's changed files.
 - connections: who calls or feeds whom, in the direction of the call or the data, each with a short label. Together the pieces and connections are the architecture diagram, so keep it readable: at most 8 pieces.
+- schema: when the PR creates or changes tables (migrations, schema SQL, ORM models), every table it creates or changes, in one diagram, filled in the same way as a step's schema view below. It's the data model at a glance, so include it even when a single step already shows the same tables. Null when no table changes.
 - concepts: terms from the domain or the codebase that the steps use and a newcomer wouldn't know. Leave it empty rather than define the obvious.
 - Describe only what the diff and session show. Don't guess at parts of the system you can't see.
 
@@ -149,7 +150,11 @@ function renderPrompt(pr: PullRequest, files: FileDiff[], transcript: string | n
  * `internal/topups/service.go`) when that names one file. A range is kept when it lies in one
  * hunk, clamped when it overlaps one, dropped otherwise. A step with no lines left is dropped.
  */
-export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepDraft[]; report: RefReport } {
+export function checkRefs(
+  steps: StepDraft[],
+  files: FileDiff[],
+  overviewSchema: SchemaDiagram | null = null,
+): { steps: StepDraft[]; report: RefReport; overviewSchema: SchemaDiagram | null } {
   const report: RefReport = { total: 0, exact: 0, clamped: 0, dropped: 0, stepsDropped: 0 };
   const ranges = new Map(codeFiles(files).map((f) => [f.file, hunkRanges(f)]));
   const resolve = (path: string): string | null => {
@@ -176,6 +181,17 @@ export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepD
       return [{ file, start, end }];
     });
 
+  const fixSchema = (d: SchemaDiagram | null): SchemaDiagram | null =>
+    d && {
+      tables: d.tables.map((t) => ({
+        ...t,
+        refs: fix(t.refs),
+        columns: t.columns.map((c) => ({ ...c, refs: fix(c.refs) })),
+        rules: t.rules.map((r) => ({ ...r, refs: fix(r.refs) })),
+      })),
+      relations: d.relations.map((r) => ({ ...r, refs: fix(r.refs) })),
+    };
+
   const out = steps.flatMap((s): StepDraft[] => {
     const step: StepDraft = {
       ...s,
@@ -184,15 +200,7 @@ export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepD
       sequence: s.sequence && { ...s.sequence, messages: s.sequence.messages.map((m) => ({ ...m, refs: fix(m.refs) })) },
       states: s.states && { ...s.states, transitions: s.states.transitions.map((t) => ({ ...t, refs: fix(t.refs) })) },
       example: s.example && { ...s.example, rows: s.example.rows.map((r) => ({ ...r, refs: fix(r.refs) })) },
-      schema: s.schema && {
-        tables: s.schema.tables.map((t) => ({
-          ...t,
-          refs: fix(t.refs),
-          columns: t.columns.map((c) => ({ ...c, refs: fix(c.refs) })),
-          rules: t.rules.map((r) => ({ ...r, refs: fix(r.refs) })),
-        })),
-        relations: s.schema.relations.map((r) => ({ ...r, refs: fix(r.refs) })),
-      },
+      schema: fixSchema(s.schema),
     };
     const cited = [...step.refs, ...step.pseudocode.flatMap((l) => l.refs)];
     if (!cited.length) {
@@ -203,7 +211,8 @@ export function checkRefs(steps: StepDraft[], files: FileDiff[]): { steps: StepD
     if (!step.refs.length) step.refs = cited;
     return [step];
   });
-  return { steps: out, report };
+  const schema = fixSchema(overviewSchema);
+  return { steps: out, report, overviewSchema: schema?.tables.length ? schema : null };
 }
 
 /**
@@ -234,6 +243,8 @@ export function loadWalkthrough(root: string, pr: number, hash: string): Walkthr
     const raw = JSON.parse(readFileSync(path, "utf8"));
     // Cached before pieces had a kind: guess one rather than pay for the walkthrough again.
     for (const c of raw?.overview?.components ?? []) if (c && typeof c === "object" && !("kind" in c)) c.kind = guessKind(c);
+    // Cached before the overview had a schema diagram.
+    if (raw?.overview && typeof raw.overview === "object" && !("schema" in raw.overview)) raw.overview.schema = null;
     const parsed = Walkthrough.safeParse(raw);
     return parsed.success && parsed.data.diffHash === hash ? parsed.data : null;
   } catch {
@@ -266,8 +277,8 @@ export async function makeWalkthrough(req: { root: string; pr: PullRequest; file
     schema: WalkthroughDraft,
     model: walkthroughModel(),
   });
-  const { steps, report } = checkRefs(data.steps, files);
-  const overview = checkOverview(data.overview, files);
+  const { steps, report, overviewSchema } = checkRefs(data.steps, files, data.overview.schema);
+  const overview = { ...checkOverview(data.overview, files), schema: overviewSchema };
   const w: Walkthrough = {
     version: 1,
     pr: pr.number,
