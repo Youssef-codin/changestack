@@ -166,25 +166,31 @@ function label(pr: PullRequest): string {
   return `#${pr.number} ${pr.title}${pr.isDraft ? " (draft)" : ""}  [${pr.headRefName} → ${pr.baseRefName}]`;
 }
 
-/** Ask the user to choose among open PRs. Needs a TTY; otherwise lists them and fails. */
+/** List the open PRs and ask for a PR number. Needs a TTY; otherwise lists them and fails. */
 export function pickPr(root: string): PullRequest {
   const prs = openPrs(root);
   if (prs.length === 0) throw new GhError("current branch has no pull request, and the repository has no open ones");
-  const list = prs.map((pr, i) => `  ${String(i + 1).padStart(2)}. ${label(pr)}`).join("\n");
+  const list = prs.map((pr) => `  ${label(pr)}`).join("\n");
 
   if (!process.stdin.isTTY) {
     throw new GhError(`current branch has no pull request; pass one of these:\n${list}`);
   }
   console.error(`changestack: current branch has no pull request. Open PRs:\n${list}`);
   for (;;) {
-    const answer = prompt("Pick a PR (number in list, or #PR):")?.trim();
+    const answer = prompt("PR number:")?.trim().replace(/^#/, "");
     if (!answer) throw new GhError("no pull request selected");
-    const byPr = answer.match(/^#(\d+)$/)?.[1];
-    const pick = byPr
-      ? prs.find((pr) => pr.number === Number(byPr))
-      : /^\d+$/.test(answer) ? prs[Number(answer) - 1] : undefined;
+    if (!/^\d+$/.test(answer)) {
+      console.error(`changestack: "${answer}" is not a PR number`);
+      continue;
+    }
+    // Any PR in the repo, not just the open ones listed.
+    const pick = prs.find((pr) => pr.number === Number(answer));
     if (pick) return pick;
-    console.error(`changestack: "${answer}" is not in the list`);
+    try {
+      return viewPr(root, answer);
+    } catch (err) {
+      console.error(`changestack: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
