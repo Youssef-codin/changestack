@@ -110,16 +110,18 @@ describe("checkOverview", () => {
   test("resolves short paths, drops files outside the diff and connections to unknown pieces", () => {
     const o = checkOverview(
       {
+        title: "t",
+        takeaway: "k",
         summary: "s",
         before: "b",
         after: "a",
         components: [
-          { name: "Top-ups", role: "r", kind: "code", change: "changed", files: ["service.go", "internal/topups/service.go", "nope.go"] },
-          { name: "Stripe", role: "r", kind: "external", change: "unchanged", files: [] },
+          { name: "Top-ups", role: "r", tagline: "", kind: "code", focus: true, built: true, change: "changed", files: ["service.go", "internal/topups/service.go", "nope.go"] },
+          { name: "Stripe", role: "r", tagline: "", kind: "external", focus: false, built: true, change: "unchanged", files: [] },
         ],
         connections: [
-          { from: "Top-ups", to: "Stripe", label: "creates payment" },
-          { from: "Top-ups", to: "Ledger", label: "writes" },
+          { from: "Top-ups", to: "Stripe", label: "creates payment", critical: true },
+          { from: "Top-ups", to: "Ledger", label: "writes", critical: false },
         ],
         concepts: [],
         schema: null,

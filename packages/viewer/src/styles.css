@@ -635,6 +635,9 @@ details.fold:not([open])::details-content {
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35));
 }
 /* One hue per kind of piece; the box is a tint of it, the outline and icon the hue itself. */
+.k-entry {
+  --k: light-dark(#0e7490, #22d3ee);
+}
 .k-code {
   --k: light-dark(#2f6fd6, #6ea8fe);
 }
@@ -670,29 +673,75 @@ details.fold:not([open])::details-content {
   fill: var(--k);
 }
 .walk-diag.arch .arch-node .name {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+}
+.walk-diag.arch .arch-node .name.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .walk-diag.arch .arch-node .role {
   fill: var(--color-mu);
   font-size: 11.5px;
 }
-.walk-diag.arch .arch-edge .l {
-  stroke: var(--color-mu);
-  stroke-width: 1.4;
+/* The piece the PR is about: filled with the accent, like the core of a whiteboard sketch. */
+.walk-diag.arch .arch-node.focus :is(.shape, .deco) {
+  fill: color-mix(in oklab, var(--color-glue) 16%, var(--color-sf));
+  stroke: var(--color-glue);
+  stroke-width: 1.8;
+}
+.walk-diag.arch .arch-node.planned :is(.shape, .deco) {
   fill: none;
+  stroke-dasharray: 5 4;
+}
+.walk-diag.arch .arch-edge .l {
+  stroke: color-mix(in oklab, var(--color-mu) 75%, transparent);
+  stroke-width: 1.3;
+  fill: none;
+}
+.walk-diag.arch .arch-edge.crit .l {
+  stroke: var(--color-glue);
+  stroke-width: 1.8;
+}
+.walk-diag.arch .arch-edge.planned .l {
+  stroke-dasharray: 5 4;
 }
 .walk-diag.arch .arch-edge.lit .l {
   stroke: var(--color-pk);
   stroke-width: 2;
 }
+/* Labels sit beside their line, with a halo of the background so a crossing line doesn't cut them. */
 .walk-diag.arch .arch-edge .lab {
   fill: var(--color-mu);
-  font-size: 11.5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--color-code);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.walk-diag.arch .arch-edge.crit .lab {
+  fill: var(--color-glue);
 }
 .walk-diag.arch .arch-edge.lit .lab {
   fill: var(--color-tx);
 }
-.walk-diag.arch .arch-edge .lab-bg {
-  fill: var(--color-code);
+.arch-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+  border-radius: 3px;
+}
+.arch-swatch.focus {
+  background: color-mix(in oklab, var(--color-glue) 16%, var(--color-sf));
+  box-shadow: inset 0 0 0 1.5px var(--color-glue);
+}
+.arch-swatch.crit {
+  height: 2px;
+  background: var(--color-glue);
+}
+.arch-swatch.planned {
+  box-shadow: none;
+  border: 1.5px dashed var(--color-mu);
 }

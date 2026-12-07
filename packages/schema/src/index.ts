@@ -445,9 +445,9 @@ export type StepDraft = z.infer<typeof StepDraft>;
 
 /** What sort of thing a piece is, so the diagram can draw a database as a database. */
 export const ComponentKind = z
-  .enum(["code", "screen", "job", "database", "external"])
+  .enum(["entry", "code", "screen", "job", "database", "external"])
   .describe(
-    "code: a module or service in this codebase; screen: a page, screen or UI a person sees; job: something that runs on a schedule or in the background; database: a database, table, cache, file store or on-device storage; external: a third-party service or API outside this codebase",
+    "entry: what starts the work, drawn on the top row: an API route or handler group, an incoming webhook, a scheduler tick, a CLI command, a user action; code: a module or service in this codebase; screen: a page, screen or UI a person sees; job: something that runs on a schedule or in the background; database: a database, table, cache, file store or on-device storage; external: a third-party service or API outside this codebase",
   );
 export type ComponentKind = z.infer<typeof ComponentKind>;
 
@@ -463,6 +463,8 @@ export function guessKind(c: { name: string; change: string; files: string[] }):
 
 /** The page before the steps: the PR from above, so the steps have somewhere to hang. */
 export const Overview = z.object({
+  title: z.string().describe("The architecture as one claim, 4 to 9 words, e.g. \"Ledger core with feature services on top\""),
+  takeaway: z.string().describe("What the shape guarantees, 1 to 2 sentences, e.g. \"Only the ledger changes balances; each feature service owns its own records.\""),
   summary: z.string().describe("What the PR does and why, 2 to 4 sentences, for a reader who has never seen this codebase"),
   before: z.string().describe("How the system behaved before this PR, from a user's or caller's point of view, 1 to 2 sentences"),
   after: z.string().describe("What is different once it lands, 1 to 2 sentences"),
@@ -471,18 +473,22 @@ export const Overview = z.object({
       z.object({
         name: z.string().describe("A short name for a piece of the system, 1 to 3 words, e.g. \"Top-up API\", \"Ledger\", \"Stripe\""),
         role: z.string().describe("What it does in this change, one sentence, at most ~20 words"),
+        tagline: z.string().describe("Drawn under the name in its box: 2 to 4 things it does, a word or two each, joined by \" · \", e.g. \"open · search · balance\". At most ~30 characters. Empty for a table"),
         kind: ComponentKind,
+        focus: z.boolean().describe("True for the one piece this PR is really about, the core the rest leans on. At most one"),
+        built: z.boolean().describe("False for a piece the PR or session plans but doesn't build yet (drawn dashed); true otherwise"),
         change: z.enum(["added", "changed", "unchanged"]).describe("added: the PR creates it; changed: the PR edits it; unchanged: shown only because a changed piece talks to it"),
         files: z.array(z.string()).describe("Changed files that make up this piece, paths exactly as in the diff; empty for an unchanged or external piece"),
       }),
     )
-    .describe("2 to 8 pieces: modules, services, tables, screens, external APIs. Group files by what they do, not one per file"),
+    .describe("3 to 12 pieces: entry points, services, tables, screens, external APIs. Group code by what it does, not one per file; each table its own piece"),
   connections: z
     .array(
       z.object({
         from: z.string().describe("One of components, by name"),
         to: z.string().describe("One of components, by name"),
-        label: z.string().describe("What passes or happens, at most ~5 words, e.g. \"creates payment\""),
+        label: z.string().describe("What passes or happens, 1 to 3 words, e.g. \"debit + credit\", \"status\", \"insert\""),
+        critical: z.boolean().describe("True for the few connections on the path that matters most, such as the one that moves money or checks access; false for the rest"),
       }),
     )
     .describe("How the pieces talk, in the direction of the call or the data. Every component in at least one"),
